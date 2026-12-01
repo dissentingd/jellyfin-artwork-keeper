@@ -13,7 +13,8 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
     public void RegisterServices(IServiceCollection serviceCollection, IServerApplicationHost applicationHost)
     {
         serviceCollection.AddSingleton<IKeeperContext, KeeperContext>();
-        serviceCollection.AddSingleton(sp => new ArtworkStore(sp.GetRequiredService<IKeeperContext>().StorePath()));
-        serviceCollection.AddHostedService<KeeperService>();
+        serviceCollection.AddSingleton(sp => new KeptArtworkStore(Path.Combine(sp.GetRequiredService<IKeeperContext>().DataFolderPath, "kept")));
+        serviceCollection.AddSingleton<KeeperService>();
+        serviceCollection.AddHostedService(sp => sp.GetRequiredService<KeeperService>());
     }
 }

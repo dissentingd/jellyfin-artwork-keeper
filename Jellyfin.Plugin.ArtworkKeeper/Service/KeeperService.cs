@@ -11,56 +11,61 @@ using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.ArtworkKeeper.Service;
 
+/// <summary>What a webhook did, returned to the caller (shows up in Radarr/Sonarr's logs).</summary>
+/// <param name="Event">Event type.</param>
+/// <param name="Kept">Items whose artwork was kept (or already was).</param>
+/// <param name="Bound">Kept artwork now waiting for a known new file.</param>
+/// <param name="NotFound">Old files with no Jellyfin item (wrong path mapping, or already scanned away).</param>
+public sealed record WebhookResult(string Event, int Kept, int Bound, IReadOnlyList<string> NotFound);
+
 /// <summary>
-/// Watches the library. Keeps each covered item's artwork mirrored; when an item is removed, turns
-/// its mirror into a snapshot; when another copy of the same title is added within the window,
-/// puts the snapshot's artwork on it. Work is batched (30 s after the last event) so a library
-/// scan becomes a few passes, and restores happen after Jellyfin has read the new copy's ids.
+/// Keeps a replaced item's artwork when Radarr/Sonarr says its file is being replaced or renamed —
+/// before Jellyfin's next scan removes the item — and puts it on the new copy when that appears.
+/// New items are processed 30 s after their last event, so Jellyfin has finished creating them.
 /// </summary>
 /// <param name="libraryManager">Library manager.</param>
 /// <param name="providerManager">Provider manager (saves images the way Jellyfin does).</param>
 /// <param name="paths">Server paths.</param>
-/// <param name="store">The artwork store.</param>
+/// <param name="store">Kept artwork.</param>
 /// <param name="context">The plugin's settings.</param>
 /// <param name="logger">Logger.</param>
 public sealed class KeeperService(
     ILibraryManager libraryManager,
     IProviderManager providerManager,
     IServerApplicationPaths paths,
-    ArtworkStore store,
+    KeptArtworkStore store,
     IKeeperContext context,
     ILogger<KeeperService> logger) : IHostedService, IDisposable
 {
     private static readonly TimeSpan _delay = TimeSpan.FromSeconds(30);
-    private static readonly TimeSpan _pruneInterval = TimeSpan.FromHours(1);
+    private static readonly TimeSpan _housekeepingInterval = TimeSpan.FromHours(1);
     private readonly ConcurrentDictionary<Guid, byte> _pending = new();
     private readonly CancellationTokenSource _stopping = new();
     private Timer? _timer;
-    private Timer? _pruneTimer;
+    private Timer? _housekeeping;
     private int _running;
 
     /// <inheritdoc />
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        libraryManager.ItemAdded += OnItemAdded;
-        libraryManager.ItemUpdated += OnItemUpdated;
-        libraryManager.ItemRemoved += OnItemRemoved;
+        libraryManager.ItemAdded += OnItemChanged;
+        libraryManager.ItemUpdated += OnItemChanged;
         _timer = new Timer(_ => _ = FlushAsync(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-        _pruneTimer = new Timer(_ => Prune(), null, _pruneInterval, _pruneInterval);
-        logger.LogInformation("Artwork Keeper store: {Path}", store.Root);
+
+        // First run a few minutes after startup: anything whose new copy arrived while Jellyfin was
+        // down (or before a restart cut a restore short) is restored then.
+        _housekeeping = new Timer(_ => Housekeeping(), null, TimeSpan.FromMinutes(3), _housekeepingInterval);
         return Task.CompletedTask;
     }
 
     /// <inheritdoc />
     public Task StopAsync(CancellationToken cancellationToken)
     {
-        libraryManager.ItemAdded -= OnItemAdded;
-        libraryManager.ItemUpdated -= OnItemUpdated;
-        libraryManager.ItemRemoved -= OnItemRemoved;
+        libraryManager.ItemAdded -= OnItemChanged;
+        libraryManager.ItemUpdated -= OnItemChanged;
         _stopping.Cancel();
         _timer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-        _pruneTimer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-        store.Flush();
+        _housekeeping?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         return Task.CompletedTask;
     }
 
@@ -68,72 +73,107 @@ public sealed class KeeperService(
     public void Dispose()
     {
         _timer?.Dispose();
-        _pruneTimer?.Dispose();
+        _housekeeping?.Dispose();
         _stopping.Dispose();
     }
 
-    /// <summary>Processes one item now: restores a removed copy's artwork if it's due one, then mirrors it.</summary>
+    /// <summary>
+    /// Acts on a webhook: keeps the artwork of each old file's Jellyfin item, and records where
+    /// each old file went. Runs before the response is sent, so the artwork is safe by the time
+    /// Radarr/Sonarr carries on.
+    /// </summary>
+    /// <param name="arrEvent">The parsed webhook.</param>
+    /// <returns>What happened.</returns>
+    public WebhookResult HandleWebhook(ArrEvent arrEvent)
+    {
+        var mapper = new PathMapper(context.Configuration.PathMappings);
+        var now = DateTime.UtcNow;
+        var trigger = $"{arrEvent.Source} {arrEvent.EventType}";
+        int kept = 0, bound = 0;
+        var notFound = new List<string>();
+
+        foreach (var oldPath in arrEvent.Keep.Select(mapper.Map).Distinct())
+        {
+            // Usually kept already by the delete webhook; the old item may be gone by now.
+            if (store.IsKept(oldPath))
+            {
+                kept++;
+                continue;
+            }
+
+            var item = libraryManager.FindByPath(oldPath, false);
+            if (item is null || JellyfinFacts.KindOf(item, includeEpisodes: true) is not { } kind)
+            {
+                notFound.Add(oldPath);
+                continue;
+            }
+
+            if (store.Keep(JellyfinFacts.From(item, kind, libraryManager, paths.InternalMetadataPath), oldPath, now, trigger) is { } entry)
+            {
+                kept++;
+                logger.LogInformation("Artwork Keeper kept {Count} image(s) of {Name} ({Trigger})", entry.Images.Count, entry.Name, trigger);
+            }
+        }
+
+        foreach (var (from, to) in arrEvent.Moves.Select(m => (mapper.Map(m.From), mapper.Map(m.To))))
+        {
+            if (store.Bind(from, to))
+            {
+                bound++;
+
+                // The new copy may already be in the library (scanned before this webhook arrived).
+                if (libraryManager.FindByPath(to, false) is { } newItem)
+                {
+                    Queue(newItem.Id);
+                }
+            }
+        }
+
+        if (notFound.Count > 0)
+        {
+            logger.LogWarning(
+                "Artwork Keeper: no Jellyfin item at {Paths} ({Trigger}). Check the path mappings, and that Jellyfin hadn't already scanned the change",
+                string.Join(", ", notFound),
+                trigger);
+        }
+
+        return new WebhookResult(arrEvent.EventType, kept, bound, notFound);
+    }
+
+    /// <summary>Restores kept artwork onto an item if some is meant for it.</summary>
     /// <param name="id">Item id.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The restore that happened, if any.</returns>
     internal async Task<RestoreRecord?> ProcessAsync(Guid id, CancellationToken cancellationToken)
     {
         var item = libraryManager.GetItemById(id);
-        if (item is null || JellyfinFacts.KindOf(item, context.Configuration.IncludeEpisodes) is not { } kind)
+        if (item?.Path is not { } path || JellyfinFacts.KindOf(item, includeEpisodes: true) is not { } kind)
         {
             return null;
         }
 
         var facts = JellyfinFacts.From(item, kind, libraryManager, paths.InternalMetadataPath);
-        RestoreRecord? restored = null;
-        if (store.AddedAt(id) is { } addedAt && facts.Keys.Count > 0)
+        if (store.FindFor(facts, path, context.Configuration.MatchInSameFolder) is not { } entry)
         {
-            store.SetAddedKeys(id, facts.Keys);
-            var now = DateTime.UtcNow;
-            if (store.FindSnapshot(facts, addedAt, now, context.Options()) is { } snapshot)
-            {
-                var count = await RestoreAsync(item, snapshot, cancellationToken).ConfigureAwait(false);
-                restored = new RestoreRecord(now, facts.Name, snapshot.ItemId, item.Id, count);
-                store.Consume(snapshot, restored);
-                logger.LogInformation("Artwork Keeper restored {Count} image(s) to {Name} from its removed copy", count, facts.Name);
-                facts = JellyfinFacts.From(item, kind, libraryManager, paths.InternalMetadataPath);
-            }
+            return null;
         }
 
-        store.SyncMirror(facts, context.Configuration.AllowCopyFallback);
-        return restored;
-    }
-
-    /// <summary>Handles a removal: snapshots the item's artwork and re-checks recent additions against it.</summary>
-    /// <param name="item">The removed item.</param>
-    internal void HandleRemoved(BaseItem item)
-    {
-        if (JellyfinFacts.KindOf(item, context.Configuration.IncludeEpisodes) is not { } kind)
-        {
-            return;
-        }
-
-        var facts = JellyfinFacts.From(item, kind, libraryManager, paths.InternalMetadataPath);
-        if (store.Snapshot(facts, DateTime.UtcNow) is { } snapshot)
-        {
-            logger.LogDebug("Artwork Keeper kept {Count} image(s) of removed {Name}", snapshot.Images.Count, snapshot.Name);
-
-            // A replacement found in the same scan may already be in the library.
-            foreach (var id in store.RecentAdditionsFor(snapshot))
-            {
-                Queue(id);
-            }
-        }
+        var count = await RestoreAsync(item, entry, cancellationToken).ConfigureAwait(false);
+        var record = new RestoreRecord(DateTime.UtcNow, facts.Name, path, count);
+        store.Consume(entry, record);
+        logger.LogInformation("Artwork Keeper restored {Count} image(s) to {Name} from its replaced copy", count, facts.Name);
+        return record;
     }
 
     /// <summary>
-    /// Puts a snapshot's images on an item through Jellyfin's own image saver (so they land where the
-    /// library keeps artwork), then drops any extra backdrops Jellyfin had downloaded for it.
+    /// Puts kept images on an item through Jellyfin's own image saver (so they land where the
+    /// library keeps artwork), skipping ones it already has, then drops any extra backdrops
+    /// Jellyfin downloaded for it.
     /// </summary>
-    private async Task<int> RestoreAsync(BaseItem item, ArtworkManifest snapshot, CancellationToken cancellationToken)
+    private async Task<int> RestoreAsync(BaseItem item, KeptArtwork entry, CancellationToken cancellationToken)
     {
         var count = 0;
-        foreach (var (typeName, files) in store.SnapshotFiles(snapshot))
+        foreach (var (typeName, files) in store.Files(entry))
         {
             if (!Enum.TryParse<ImageType>(typeName, out var type))
             {
@@ -144,12 +184,17 @@ public sealed class KeeperService(
             var wanted = multiple ? files.Count : Math.Min(files.Count, 1);
             for (var i = 0; i < wanted; i++)
             {
-                // Read into memory first: Jellyfin overwrites image files in place, and the saved file
-                // must not share its inode with the one being written.
                 var bytes = await File.ReadAllBytesAsync(files[i], cancellationToken).ConfigureAwait(false);
-                var stream = new MemoryStream(bytes);
-                await providerManager.SaveImage(item, stream, MimeTypes.GetMimeType(files[i], "image/jpeg"), type, multiple ? i : null, cancellationToken).ConfigureAwait(false);
                 count++;
+
+                // Artwork next to the media (folder.jpg, backdrop.jpg) usually survives the swap and
+                // is already the new item's; don't rewrite an identical file.
+                if (item.GetImageInfo(type, i) is { IsLocalFile: true } current && SameContent(current.Path, bytes))
+                {
+                    continue;
+                }
+
+                await providerManager.SaveImage(item, new MemoryStream(bytes), MimeTypes.GetMimeType(files[i], "image/jpeg"), type, multiple ? i : null, cancellationToken).ConfigureAwait(false);
             }
 
             if (multiple)
@@ -169,42 +214,29 @@ public sealed class KeeperService(
         return count;
     }
 
-    private void OnItemAdded(object? sender, ItemChangeEventArgs e)
+    private static bool SameContent(string path, byte[] bytes)
     {
-        if (Covered(e.Item))
-        {
-            store.MarkAdded(e.Item.Id, DateTime.UtcNow);
-            Queue(e.Item.Id);
-        }
-    }
-
-    private void OnItemUpdated(object? sender, ItemChangeEventArgs e)
-    {
-        if (Covered(e.Item))
-        {
-            Queue(e.Item.Id);
-        }
-    }
-
-    private void OnItemRemoved(object? sender, ItemChangeEventArgs e)
-    {
-        if (!context.Configuration.Enabled)
-        {
-            return;
-        }
-
         try
         {
-            HandleRemoved(e.Item);
+            var info = new FileInfo(path);
+            return info.Exists && info.Length == bytes.Length && File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            logger.LogError(ex, "Artwork Keeper couldn't keep the artwork of removed {Name}", e.Item.Name);
+            return false;
         }
     }
 
-    private bool Covered(BaseItem item) =>
-        context.Configuration.Enabled && JellyfinFacts.KindOf(item, context.Configuration.IncludeEpisodes) is not null;
+    private void OnItemChanged(object? sender, ItemChangeEventArgs e)
+    {
+        if (context.Configuration.Enabled
+            && e.Item.Path is { } path
+            && JellyfinFacts.KindOf(e.Item, includeEpisodes: true) is not null
+            && (store.IsAwaited(path) || (context.Configuration.MatchInSameFolder && store.HasUnboundInFolder(path))))
+        {
+            Queue(e.Item.Id);
+        }
+    }
 
     private void Queue(Guid id)
     {
@@ -212,15 +244,27 @@ public sealed class KeeperService(
         _timer?.Change(_delay, Timeout.InfiniteTimeSpan);
     }
 
-    private void Prune()
+    private void Housekeeping()
     {
         try
         {
-            store.Prune(DateTime.UtcNow, context.Options().Window, liveIds: null);
+            var pruned = store.Prune(DateTime.UtcNow, TimeSpan.FromDays(Math.Max(1, context.Configuration.RetentionDays)));
+            if (pruned > 0)
+            {
+                logger.LogInformation("Artwork Keeper dropped {Count} kept item(s) whose new copy never appeared", pruned);
+            }
+
+            foreach (var entry in store.Entries())
+            {
+                if (entry.NewPath is { } newPath && libraryManager.FindByPath(newPath, false) is { } item)
+                {
+                    Queue(item.Id);
+                }
+            }
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Artwork Keeper prune failed");
+            logger.LogError(ex, "Artwork Keeper housekeeping failed");
         }
     }
 
@@ -252,11 +296,9 @@ public sealed class KeeperService(
                 }
                 catch (Exception ex)
                 {
-                    logger.LogError(ex, "Artwork Keeper failed on item {Id}", id);
+                    logger.LogError(ex, "Artwork Keeper failed to restore artwork on item {Id}", id);
                 }
             }
-
-            store.Flush();
         }
         catch (OperationCanceledException)
         {

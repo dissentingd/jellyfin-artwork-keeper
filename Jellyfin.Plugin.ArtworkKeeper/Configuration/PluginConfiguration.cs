@@ -5,35 +5,27 @@ namespace Jellyfin.Plugin.ArtworkKeeper.Configuration;
 /// <summary>Plugin settings.</summary>
 public class PluginConfiguration : BasePluginConfiguration
 {
-    /// <summary>Gets or sets a value indicating whether artwork is restored onto replacement copies.</summary>
+    /// <summary>Gets or sets a value indicating whether webhooks are acted on.</summary>
     public bool Enabled { get; set; } = true;
 
-    /// <summary>Gets or sets a value indicating whether episodes are covered as well as movies.</summary>
-    public bool IncludeEpisodes { get; set; } = true;
+    /// <summary>
+    /// Gets or sets the key Radarr/Sonarr must send (<c>?key=</c>) to the webhook URL. Generated on
+    /// first start.
+    /// </summary>
+    public string WebhookKey { get; set; } = string.Empty;
 
     /// <summary>
-    /// Gets or sets how many hours a removed item's artwork is kept, waiting for another copy of it to
-    /// be added. The same window applies the other way round: a copy added up to this long before the
-    /// old one disappears (both present during one scan) also gets the artwork.
+    /// Gets or sets path mappings from Radarr/Sonarr's paths to Jellyfin's, one per line as
+    /// <c>/movies =&gt; /data/Movies</c>. The longest matching prefix wins.
     /// </summary>
-    public int WindowHours { get; set; } = 24;
+    public string PathMappings { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets how many days kept artwork waits for its new copy before it's dropped.</summary>
+    public int RetentionDays { get; set; } = 30;
 
     /// <summary>
-    /// Gets or sets a value indicating whether artwork only moves between copies in the same library,
-    /// so a 1080p library's artwork never lands on the matching title in a separate 4K library.
+    /// Gets or sets a value indicating whether artwork kept without a known new file (only a delete
+    /// webhook arrived) goes to a new item in the same folder with the same TMDb/IMDb/TVDb id.
     /// </summary>
-    public bool SameLibraryOnly { get; set; } = true;
-
-    /// <summary>
-    /// Gets or sets a value indicating whether artwork is copied when it can't be hard-linked (the
-    /// store is on a different drive from Jellyfin's metadata folder). Copies use real disk space:
-    /// about as much as the covered items' artwork.
-    /// </summary>
-    public bool AllowCopyFallback { get; set; } = true;
-
-    /// <summary>
-    /// Gets or sets where the artwork store lives. Blank = inside Jellyfin's plugin folder. Put it on
-    /// the same drive as Jellyfin's metadata folder so artwork can be hard-linked (no extra space).
-    /// </summary>
-    public string StorePath { get; set; } = string.Empty;
+    public bool MatchInSameFolder { get; set; } = true;
 }

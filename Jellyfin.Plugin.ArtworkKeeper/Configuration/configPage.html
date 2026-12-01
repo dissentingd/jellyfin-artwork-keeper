@@ -5,55 +5,59 @@
     <title>Artwork Keeper</title>
 </head>
 <body>
-<div id="artworkKeeperConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-checkbox">
+<div id="artworkKeeperConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-checkbox,emby-textarea">
     <div data-role="content">
         <div class="content-primary">
             <style>
                 #artworkKeeperConfigPage .ak-table { width: 100%; border-collapse: collapse; font-size: .9em; }
-                #artworkKeeperConfigPage .ak-table th, #artworkKeeperConfigPage .ak-table td { text-align: left; padding: .35em .5em; border-bottom: 1px solid rgba(128,128,128,.25); }
+                #artworkKeeperConfigPage .ak-table th, #artworkKeeperConfigPage .ak-table td { text-align: left; padding: .35em .5em; border-bottom: 1px solid rgba(128,128,128,.25); vertical-align: top; }
                 #artworkKeeperConfigPage .ak-muted { opacity: .7; font-size: .9em; }
-                #artworkKeeperConfigPage .ak-warn { color: #e0a030; }
+                #artworkKeeperConfigPage .ak-url { font-family: monospace; word-break: break-all; padding: .5em; background: rgba(128,128,128,.15); border-radius: 4px; }
+                #artworkKeeperConfigPage .ak-table button { margin: 0; }
             </style>
 
             <h2>Artwork Keeper</h2>
             <p class="ak-muted">
-                When a movie or episode file is replaced by another copy (an upgrade or a downgrade), Jellyfin
-                treats it as a new item and fetches new artwork. This plugin keeps the old copy's artwork and
-                puts it on the new copy.
+                When Radarr or Sonarr replaces a file (upgrade, downgrade) or renames it, Jellyfin treats the new
+                file as a new item and fetches new artwork. This plugin keeps the old item's artwork when the
+                webhook arrives and puts it on the new item once Jellyfin adds it.
+            </p>
+
+            <h3>Webhook</h3>
+            <p>In Radarr and Sonarr, add <i>Settings → Connect → Webhook</i> (method POST) with this URL:</p>
+            <p class="ak-url" id="akWebhookUrl"></p>
+            <p class="ak-muted">
+                Tick <b>On Import</b> (On File Import / On File Upgrade), <b>On Rename</b>, and
+                <b>On Movie File Delete</b> / <b>On Episode File Delete</b> with <b>For Upgrade</b>. The delete event
+                arrives first, before the new file is moved in, so the artwork is kept even if a scan follows
+                immediately. The URL must be one Radarr/Sonarr can reach. Keep the key private.
             </p>
 
             <form id="artworkKeeperForm">
                 <div class="checkboxContainer checkboxContainer-withDescription">
                     <label><input is="emby-checkbox" type="checkbox" id="Enabled" /><span>Enabled</span></label>
                 </div>
-                <div class="checkboxContainer checkboxContainer-withDescription">
-                    <label><input is="emby-checkbox" type="checkbox" id="IncludeEpisodes" /><span>Include episodes</span></label>
-                    <div class="fieldDescription checkboxFieldDescription">Movies are always covered. Episodes match on the series' id plus season and episode number.</div>
+                <div class="inputContainer">
+                    <textarea is="emby-textarea" id="PathMappings" rows="4" label="Path mappings"></textarea>
+                    <div class="fieldDescription">
+                        If Radarr/Sonarr see your media under different paths from Jellyfin, map them, one per line:
+                        <code>/movies =&gt; /data/Movies</code>. Longest prefix wins.
+                    </div>
                 </div>
                 <div class="inputContainer">
-                    <input is="emby-input" type="number" min="1" max="720" id="WindowHours" label="Window (hours)" />
-                    <div class="fieldDescription">How long a removed item's artwork waits for another copy to be added. A copy added up to this long before the old one disappears counts too.</div>
+                    <input is="emby-input" type="number" min="1" max="365" id="RetentionDays" label="Keep artwork for (days)" />
+                    <div class="fieldDescription">How long kept artwork waits for its new copy to appear in Jellyfin.</div>
                 </div>
                 <div class="checkboxContainer checkboxContainer-withDescription">
-                    <label><input is="emby-checkbox" type="checkbox" id="SameLibraryOnly" /><span>Same library only</span></label>
-                    <div class="fieldDescription checkboxFieldDescription">Only move artwork between copies in the same library, e.g. never from a 1080p library onto the same title in a 4K library.</div>
-                </div>
-                <div class="checkboxContainer checkboxContainer-withDescription">
-                    <label><input is="emby-checkbox" type="checkbox" id="AllowCopyFallback" /><span>Copy when hard links aren't possible</span></label>
-                    <div class="fieldDescription checkboxFieldDescription">Artwork is kept as hard links, which take no extra space. If the store is on a different drive from Jellyfin's metadata folder, links fail and artwork is copied instead (uses disk space). Untick to keep nothing rather than copy.</div>
-                </div>
-                <div class="inputContainer">
-                    <input is="emby-input" type="text" id="StorePath" label="Store path" />
-                    <div class="fieldDescription">Blank = inside this plugin's data folder. Use a folder on the same drive as Jellyfin's metadata folder. Takes effect after a restart.</div>
+                    <label><input is="emby-checkbox" type="checkbox" id="MatchInSameFolder" /><span>Match in the same folder</span></label>
+                    <div class="fieldDescription checkboxFieldDescription">When only a delete webhook arrived (no new file known), give the artwork to a new item in the same folder with the same TMDb/IMDb/TVDb id.</div>
                 </div>
                 <button is="emby-button" type="submit" class="raised button-submit block"><span>Save</span></button>
             </form>
 
-            <h3>Status</h3>
-            <div id="akStatus" class="ak-muted">Loading…</div>
-            <h4>Waiting for a replacement</h4>
-            <div id="akWaiting"></div>
-            <h4>Recent restores</h4>
+            <h3>Waiting for a new copy</h3>
+            <div id="akWaiting" class="ak-muted">Loading…</div>
+            <h3>Recent restores</h3>
             <div id="akRestores"></div>
         </div>
     </div>
@@ -62,7 +66,7 @@
         (function () {
             var pluginId = '6aef5d64-88ff-475c-89c8-fadeeaebe9cd';
             var page = document.querySelector('#artworkKeeperConfigPage');
-            var bools = ['Enabled', 'IncludeEpisodes', 'SameLibraryOnly', 'AllowCopyFallback'];
+            var bools = ['Enabled', 'MatchInSameFolder'];
 
             function esc(s) {
                 return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -72,32 +76,24 @@
 
             function when(d) { return d ? new Date(d).toLocaleString() : ''; }
 
-            function table(head, rows) {
-                if (!rows.length) { return '<p class="ak-muted">None.</p>'; }
-                return '<table class="ak-table"><tr>' + head.map(function (h) { return '<th>' + h + '</th>'; }).join('') + '</tr>'
-                    + rows.map(function (r) { return '<tr>' + r.map(function (c) { return '<td>' + esc(c) + '</td>'; }).join('') + '</tr>'; }).join('')
-                    + '</table>';
-            }
-
             function loadStatus() {
                 ApiClient.ajax({ type: 'GET', url: ApiClient.getUrl('ArtworkKeeper/Status'), dataType: 'json' }).then(function (s) {
-                    var sync = s.LastSync;
-                    var html = 'Store: <code>' + esc(s.StorePath) + '</code><br>'
-                        + 'Items with mirrored artwork: <b>' + s.MirroredItems + '</b><br>'
-                        + (sync
-                            ? 'Last full mirror (' + esc(when(sync.At)) + '): ' + sync.Linked + ' linked, ' + sync.Copied + ' copied, ' + sync.Unstored + ' not stored'
-                            : 'The <i>Mirror artwork</i> task hasn\'t run yet (it runs at startup and daily; run it from Scheduled Tasks to start now).');
-                    if (s.RestartNeeded) {
-                        html += '<br><span class="ak-warn">The store path changed — restart Jellyfin to use it.</span>';
-                    }
-                    if (sync && sync.Copied > 0 && sync.Linked === 0) {
-                        html += '<br><span class="ak-warn">Artwork is being copied, not linked — the store seems to be on a different drive from Jellyfin\'s metadata.</span>';
-                    }
-                    page.querySelector('#akStatus').innerHTML = html;
-                    page.querySelector('#akWaiting').innerHTML = table(['Title', 'Removed', 'Kept until', 'Images'],
-                        s.Waiting.map(function (w) { return [w.Name, when(w.RemovedAt), when(w.ExpiresAt), w.Images]; }));
-                    page.querySelector('#akRestores').innerHTML = table(['When', 'Title', 'Images'],
-                        s.Restores.map(function (r) { return [when(r.At), r.Name, r.Images]; }));
+                    var waiting = page.querySelector('#akWaiting');
+                    waiting.className = s.Waiting.length ? '' : 'ak-muted';
+                    waiting.innerHTML = !s.Waiting.length ? 'None.' :
+                        '<table class="ak-table"><tr><th>Title</th><th>Old file → new file</th><th>Kept</th><th>Images</th><th></th></tr>'
+                        + s.Waiting.map(function (w) {
+                            return '<tr><td>' + esc(w.Name) + '<div class="ak-muted">' + esc(w.Trigger) + '</div></td>'
+                                + '<td>' + esc(w.OldPath) + '<br>→ ' + (w.NewPath ? esc(w.NewPath) : '<i>not known yet</i>') + '</td>'
+                                + '<td>' + esc(when(w.KeptAt)) + '<div class="ak-muted">until ' + esc(when(w.ExpiresAt)) + '</div></td>'
+                                + '<td>' + w.Images + '</td>'
+                                + '<td><button is="emby-button" type="button" class="raised ak-discard" data-id="' + esc(w.Id) + '"><span>Discard</span></button></td></tr>';
+                        }).join('') + '</table>';
+                    page.querySelector('#akRestores').innerHTML = !s.Restores.length ? '<p class="ak-muted">None.</p>' :
+                        '<table class="ak-table"><tr><th>When</th><th>Title</th><th>New file</th><th>Images</th></tr>'
+                        + s.Restores.map(function (r) {
+                            return '<tr><td>' + esc(when(r.At)) + '</td><td>' + esc(r.Name) + '</td><td>' + esc(r.NewPath) + '</td><td>' + r.Images + '</td></tr>';
+                        }).join('') + '</table>';
                 });
             }
 
@@ -105,20 +101,27 @@
                 Dashboard.showLoadingMsg();
                 ApiClient.getPluginConfiguration(pluginId).then(function (config) {
                     bools.forEach(function (k) { page.querySelector('#' + k).checked = !!config[k]; });
-                    page.querySelector('#WindowHours').value = config.WindowHours;
-                    page.querySelector('#StorePath').value = config.StorePath || '';
+                    page.querySelector('#PathMappings').value = config.PathMappings || '';
+                    page.querySelector('#RetentionDays').value = config.RetentionDays;
+                    page.querySelector('#akWebhookUrl').textContent = ApiClient.getUrl('ArtworkKeeper/Webhook', { key: config.WebhookKey });
                     Dashboard.hideLoadingMsg();
                 });
                 loadStatus();
             }
+
+            page.querySelector('#akWaiting').addEventListener('click', function (e) {
+                var button = e.target.closest('.ak-discard');
+                if (!button) { return; }
+                ApiClient.ajax({ type: 'DELETE', url: ApiClient.getUrl('ArtworkKeeper/Kept/' + button.getAttribute('data-id')) }).then(loadStatus);
+            });
 
             page.querySelector('#artworkKeeperForm').addEventListener('submit', function (e) {
                 e.preventDefault();
                 Dashboard.showLoadingMsg();
                 ApiClient.getPluginConfiguration(pluginId).then(function (config) {
                     bools.forEach(function (k) { config[k] = page.querySelector('#' + k).checked; });
-                    config.WindowHours = parseInt(page.querySelector('#WindowHours').value, 10) || 24;
-                    config.StorePath = page.querySelector('#StorePath').value.trim();
+                    config.PathMappings = page.querySelector('#PathMappings').value;
+                    config.RetentionDays = parseInt(page.querySelector('#RetentionDays').value, 10) || 30;
                     ApiClient.updatePluginConfiguration(pluginId, config).then(function (r) {
                         Dashboard.processPluginConfigurationUpdateResult(r);
                         loadStatus();

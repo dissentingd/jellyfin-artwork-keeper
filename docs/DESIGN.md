@@ -1,57 +1,54 @@
 # Design
 
-## Why a mirror, not a copy at removal time
+## Why webhooks
 
-In Jellyfin 12.4, `LibraryManager.DeleteItem` deletes the item's internal metadata folder (where
-downloaded and hand-picked artwork lives) **before** it raises `ItemRemoved`. By the time a plugin
-hears about the removal, the files are gone. So artwork has to be kept ahead of time.
+In Jellyfin 12.4, `LibraryManager.DeleteItem` deletes an item's internal metadata folder (where
+downloaded and hand-picked artwork lives) **before** it raises `ItemRemoved`. No event fires earlier,
+so a plugin that waits for Jellyfin to notice a replaced file is always too late.
 
-Copying every item's artwork ahead of time would double its disk use. Hard links don't: a link is a
-second name for the same file, and the data stays until the last name is deleted. The store keeps one
-link per image (`mirror/{itemId}/{Type}_{index}.ext` plus `manifest.json`), so when Jellyfin deletes
-its name, ours keeps the file.
+Radarr and Sonarr know earlier. Their webhooks fire when they replace or rename a file, and Jellyfin
+hasn't scanned the change yet, so the old item and its artwork still exist. Keeping only the items a
+webhook names keeps the store tiny. Using Jellyfin's own APIs in-process means it doesn't matter where
+artwork lives (metadata folder or next to the media), which drive, or mergerfs.
 
-Hard links only work within one filesystem. If the store is on another drive, the plugin copies
-instead (setting: *Copy when hard links aren't possible*) and logs a warning. Artwork next to the media
-(e.g. `poster.jpg` in the movie folder) outlives the item anyway, so it is only linked when that's
-possible and otherwise copied once at removal time.
+(The `hardlink-mirror` branch has the earlier approach: hard-link every item's artwork ahead of
+time. It covers swaps by hand but needs the store on the same filesystem as the artwork, which fails
+for artwork saved next to media on pooled drives.)
 
-## Lifecycle
+## Events used
 
-| Event | Action |
-|---|---|
-| `ItemAdded` (movie/episode) | Record it as a recent addition; queue it. |
-| `ItemUpdated` | Queue it. |
-| Queue flush (30 s after the last event) | If it's a recent addition with keys, look for a matching snapshot and restore it; then sync its mirror. |
-| `ItemRemoved` | Move `mirror/{id}` → `snapshots/{id}`, copy in any surviving media-folder artwork, stamp `RemovedAt`. Re-queue recent additions that could match (a replacement found in the same scan). |
-| Hourly | Drop expired snapshots and recent additions. |
-| *Mirror artwork* task (startup + daily) | Sync every covered item's mirror; delete mirrors of items that no longer exist. |
+Payloads from Radarr/Sonarr v3+ (`src/NzbDrone.Core/Notifications/Webhook/`). Property and enum casing
+is not relied on.
 
-## Matching
+| Event | Sent | Used |
+|---|---|---|
+| `MovieFileDelete` / `EpisodeFileDelete` (`deleteReason: upgrade`, needs "For Upgrade") | Right after the old file goes to the recycle bin, before the new one is moved in (`UpgradeMediaFileService`) | Keep `movieFile.path` / `episodeFile.path` |
+| `Download` (import, `isUpgrade`) | After the import | Keep each `deletedFiles[].path` (if not already); bind it to `movieFile.path` / `episodeFile.path` |
+| `Rename` | After renaming | Keep and bind each `previousPath` → `path` |
+| anything else (`Test`, `Grab`, …) | | Ignored, 200 OK |
 
-- Keys: TMDb, IMDb, TVDb ids (normalised, lower-case). Episodes: the series' ids + `/S01E02[-E03]`.
-- The first provider both items have decides, so a title that was re-identified to a different TMDb
-  entry isn't matched through a shared lower-ranked id.
-- Target must be a **recent addition** (we saw its `ItemAdded`), with
-  `|addedAt − removedAt| ≤ window` and `now − removedAt ≤ window`. This stops artwork from landing on
-  long-standing copies (alternate versions, or the same title in another library).
-- *Same library only* (default on) compares the collection folder recorded in the mirror.
-- The most recently removed matching snapshot wins. It's deleted after a restore.
+Paths are mapped from Radarr/Sonarr's view to Jellyfin's with `from => to` prefix rules (longest wins).
 
-## Restore
+## Flow
 
-Each snapshot image is read into memory and passed to `IProviderManager.SaveImage(item, stream, …)`,
-so it lands wherever the library saves artwork (internal folder or next to the media). The image is
-read into memory first because Jellyfin overwrites image files in place (`FileMode.Create`), and a
-store file must never share its inode with the file being written. For the same reason, links whose
-original still exists are turned into independent copies at snapshot time.
+1. `POST /ArtworkKeeper/Webhook?key=…` (anonymous, key compared in constant time) → parse → for each
+   old path: `FindByPath` → copy the item's local image files to `kept/{entryId}/` + `manifest.json`
+   (old path, item id, title keys, images). Done before the response is sent.
+2. Moves bind an entry to its new path. If the new item already exists, it's queued at once.
+3. `ItemAdded` / `ItemUpdated` for a movie or episode whose path is awaited (or, with same-folder
+   matching on, whose folder has an unbound entry) → queued; processed 30 s after the last event.
+4. Restore: the entry awaiting that exact path (one whose title keys match is preferred, for
+   multi-episode files). Otherwise an unbound entry from the same folder with matching keys (TMDb, then
+   IMDb, then TVDb decides). Each image is read into memory and saved with
+   `IProviderManager.SaveImage(item, stream, …)`, skipping ones identical to what the item already
+   has. Extra multi-images (backdrops) beyond the kept count are deleted, but only from Jellyfin's
+   internal folder. Then `ItemUpdateType.ImageUpdate`, and the entry is deleted and logged in
+   `restores.json`.
+5. Housekeeping, 3 min after startup and then hourly: drop entries older than the retention period, and
+   re-queue entries whose new file is already in the library (e.g. added while Jellyfin was down).
 
-For multi-image types (backdrops), extra images beyond the snapshot's count are deleted, but only
-ones in Jellyfin's internal folder. Files next to the media are never deleted. The item is then saved
-with `ItemUpdateType.ImageUpdate`.
+## Not covered
 
-## Not covered (yet)
-
+- File swaps done by hand. Jellyfin's own events come after the artwork is deleted.
+- NFOs and other metadata.
 - Series, seasons and other item types.
-- Restoring other metadata (titles, tags, locks).
-- Remote (URL-only) images.

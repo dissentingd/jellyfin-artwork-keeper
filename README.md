@@ -1,46 +1,63 @@
 # Artwork Keeper
 
-A Jellyfin plugin that keeps a movie's or episode's artwork when its file is replaced by another copy,
-such as an upgrade or downgrade from Radarr or Sonarr, or a file you swap by hand.
+A Jellyfin plugin that keeps a movie's or episode's artwork when Radarr or Sonarr upgrades,
+downgrades or renames its file.
 
 ## The problem
 
-Jellyfin derives an item's id from its file path. When an upgrade replaces `Movie (1999) 720p.mkv`
-with `Movie (1999) 2160p.mkv`, Jellyfin removes the old item and adds a new one. It deletes the old
-item's artwork and downloads fresh artwork for the new one. Any poster or backdrop you picked by hand
-is lost.
+Jellyfin derives an item's id from its file path. When Radarr replaces
+`The Matrix (1999) Bluray-1080p.mkv` with `The Matrix (1999) Remux-2160p.mkv`, or renames a file,
+Jellyfin's next scan removes the old item and adds a new one with new artwork. A poster you picked by
+hand, or an episode thumbnail, is lost. So are the old item's artwork files that are named after the
+video file (`<file>-thumb.jpg`), which no longer match anything.
 
-## What it does
+## How it works
 
-1. **Mirror.** Each covered item's images are kept in the plugin's store as hard links. A hard link
-   shares the original's disk space, so this takes almost no room while the item exists.
-2. **Snapshot.** When Jellyfin removes the item (and deletes its own copy of the artwork), the hard
-   links keep the files alive. The plugin also copies any artwork next to the media that it couldn't
-   link.
-3. **Restore.** When another copy of the same title is added within the window, its artwork is
-   replaced with the snapshot's, using Jellyfin's own image saver. Backdrops Jellyfin downloaded
-   beyond the old copy's count are dropped.
+Radarr and Sonarr already tell you when a file is replaced. This plugin listens to their webhooks:
 
-Titles are matched by TMDb id, then IMDb, then TVDb: the first provider both copies have decides.
-Episodes match on their series' id plus season and episode number. Only items Jellyfin has
-**just added** can receive artwork, and by default only within the same library. A title that sits in
-both a 1080p and a 4K library never swaps artwork between them.
+1. **Before the scan.** When Radarr/Sonarr deletes the old file for an upgrade, or reports an import
+   that replaced files, or a rename, the plugin finds the old file's Jellyfin item. It still exists,
+   because Jellyfin hasn't scanned yet. The plugin copies the item's images into its data folder
+   before replying to the webhook. Only the affected items are kept, so this takes almost no space.
+2. **After the scan.** When Jellyfin adds the item for the new file, the plugin puts the kept images on
+   it through Jellyfin's own image saver. They land wherever that library keeps artwork: Jellyfin's
+   metadata folder or next to the media. Images the new item already has (e.g. the same `folder.jpg`)
+   are left as they are, and extra backdrops Jellyfin downloaded are dropped.
 
-## Settings
+The webhooks say exactly which file replaced which, so nothing is guessed. If only a delete webhook
+arrives, the artwork goes to a new item **in the same folder with the same TMDb/IMDb/TVDb id**
+(episodes: same series and episode number). This can be turned off.
 
-| Setting | Default | |
-|---|---|---|
-| Enabled | on | |
-| Include episodes | on | Movies are always covered. |
-| Window (hours) | 24 | How long removed artwork waits for a new copy. A copy added up to this long *before* the old one disappears counts too. |
-| Same library only | on | |
-| Copy when hard links aren't possible | on | Hard links need the store on the same drive as Jellyfin's metadata folder; otherwise artwork is copied and uses real space. |
-| Store path | blank | Blank = inside the plugin's data folder. Change it to a folder on the metadata drive if links fail. Takes effect after a restart. |
+Kept artwork waits for its new copy (default 30 days), and survives Jellyfin restarts. It doesn't
+matter how Jellyfin learns about the new file: autopulse, a targeted-scan plugin, Radarr's own
+Jellyfin connection, or a scheduled scan all work.
 
-The settings page also shows the store's status, artwork waiting for a replacement, and recent restores.
+## Setup
 
-The **Mirror artwork** scheduled task (at startup and daily) mirrors the whole library. Library events
-keep the mirror current in between. The task also clears out mirrors of items that no longer exist.
+1. Install the plugin and restart Jellyfin. Requires Jellyfin 12.4.
+2. Open the plugin's settings page and copy the **webhook URL** (it contains a private key).
+3. In each Radarr and Sonarr instance, add *Settings → Connect → Webhook*, method **POST**, with that
+   URL, and tick:
+   - **On Import** / **On File Import** and **On Upgrade** / **On File Upgrade**
+   - **On Rename**
+   - **On Movie File Delete** / **On Episode File Delete** and **… For Upgrade**
+4. If Radarr/Sonarr see your media under different paths from Jellyfin (different containers), add
+   **path mappings**, e.g. `/movies => /data/Movies`.
+
+The settings page lists the artwork waiting for a new copy (with a Discard button) and recent restores.
+The webhook's reply (visible in Radarr/Sonarr's logs) says what was kept and which paths had no
+Jellyfin item. That usually means a missing path mapping.
+
+## Limits
+
+- **Turn off Jellyfin's real-time monitoring** for these libraries, or at least don't rely on it.
+  With it on, Jellyfin may scan the change away before the webhook arrives. The delete-for-upgrade
+  webhook gives the most margin.
+- **Only changes Radarr/Sonarr report are covered.** If you swap a file by hand, Jellyfin deletes
+  the old item's artwork before telling any plugin about it. Artwork stored next to the media
+  survives that anyway, but artwork in Jellyfin's metadata folder doesn't.
+- Only images are carried over, not NFO files or other metadata. Watch state already follows the
+  title in Jellyfin.
 
 ## Install
 
@@ -50,14 +67,6 @@ Add this repository in Jellyfin (*Dashboard → Plugins → Repositories*):
 https://raw.githubusercontent.com/dissentingd/jellyfin-artwork-keeper/main/manifest.json
 ```
 
-Then install **Artwork Keeper** from the catalog and restart Jellyfin. Requires Jellyfin 12.4.
-
-## Limits
-
-- Only artwork is kept: no other metadata. Watch state already follows the title in Jellyfin.
-- Items must have provider ids (or, for episodes, series ids and numbering) to be matched.
-- An item removed before the first mirror pass only keeps the artwork that was next to its media.
-
 ## Build
 
 ```
@@ -66,7 +75,8 @@ dotnet test jellyfin-artwork-keeper.sln
 dotnet publish Jellyfin.Plugin.ArtworkKeeper -c Release -o out
 ```
 
-See [docs/DESIGN.md](docs/DESIGN.md) for how it works.
+See [docs/DESIGN.md](docs/DESIGN.md) for how it works. An earlier design that kept hard links to every
+item's artwork, which also covers swaps by hand, is on the `hardlink-mirror` branch.
 
 ## License
 

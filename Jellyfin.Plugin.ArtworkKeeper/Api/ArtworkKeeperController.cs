@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Jellyfin.Plugin.ArtworkKeeper.Keeper;
 using Jellyfin.Plugin.ArtworkKeeper.Service;
 using Microsoft.AspNetCore.Authorization;
@@ -6,50 +9,88 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Jellyfin.Plugin.ArtworkKeeper.Api;
 
-/// <summary>Admin endpoints behind the settings page.</summary>
-/// <param name="store">The artwork store.</param>
+/// <summary>The Radarr/Sonarr webhook, and admin endpoints behind the settings page.</summary>
+/// <param name="service">The keeper service.</param>
+/// <param name="store">Kept artwork.</param>
 /// <param name="context">The plugin's settings.</param>
 [ApiController]
 [Route("ArtworkKeeper")]
 [Authorize(Policy = "RequiresElevation")]
-public class ArtworkKeeperController(ArtworkStore store, IKeeperContext context) : ControllerBase
+public class ArtworkKeeperController(KeeperService service, KeptArtworkStore store, IKeeperContext context) : ControllerBase
 {
-    /// <summary>Gets the store's state: where it is, what's mirrored, what's waiting, what was restored.</summary>
+    /// <summary>
+    /// Receives a Radarr or Sonarr webhook. Add it in Radarr/Sonarr under Settings → Connect →
+    /// Webhook, with the URL shown on the plugin's settings page.
+    /// </summary>
+    /// <param name="key">The plugin's webhook key.</param>
+    /// <returns>What was done.</returns>
+    [HttpPost("Webhook")]
+    [AllowAnonymous]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<ActionResult<WebhookResult>> Webhook([FromQuery] string? key)
+    {
+        var expected = context.Configuration.WebhookKey;
+        if (string.IsNullOrEmpty(expected) || key is null
+            || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(key), Encoding.UTF8.GetBytes(expected)))
+        {
+            return Unauthorized();
+        }
+
+        using var reader = new StreamReader(Request.Body, Encoding.UTF8);
+        var body = await reader.ReadToEndAsync(HttpContext.RequestAborted).ConfigureAwait(false);
+        ArrEvent arrEvent;
+        try
+        {
+            arrEvent = ArrWebhook.Parse(body);
+        }
+        catch (JsonException)
+        {
+            return BadRequest("Not a Radarr/Sonarr webhook payload.");
+        }
+
+        if (!context.Configuration.Enabled || arrEvent.IsEmpty)
+        {
+            return new WebhookResult(arrEvent.EventType, 0, 0, []);
+        }
+
+        return service.HandleWebhook(arrEvent);
+    }
+
+    /// <summary>Gets the kept artwork waiting for a new copy, and recent restores.</summary>
     /// <returns>The status.</returns>
     [HttpGet("Status")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public ActionResult<KeeperStatus> GetStatus()
     {
-        var window = context.Options().Window;
+        var retention = TimeSpan.FromDays(Math.Max(1, context.Configuration.RetentionDays));
         return new KeeperStatus(
-            store.Root,
-            context.StorePath() != store.Root,
-            store.MirrorCount(),
-            store.LastSync(),
-            [.. store.Snapshots().Select(s => new WaitingSnapshot(s.Name, s.ItemId, s.RemovedAt, s.RemovedAt + window, s.Images.Count))],
+            [.. store.Entries().Select(e => new WaitingArtwork(e.Id, e.Name, e.OldPath, e.NewPath, e.Trigger, e.KeptAt, e.KeptAt + retention, e.Images.Count))],
             store.Restores());
     }
+
+    /// <summary>Discards kept artwork.</summary>
+    /// <param name="id">Entry id.</param>
+    /// <returns>No content, or not found.</returns>
+    [HttpDelete("Kept/{id}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult Discard([FromRoute] Guid id) => store.Remove(id) ? NoContent() : NotFound();
 }
 
-/// <summary>The store's state.</summary>
-/// <param name="StorePath">Where the store is.</param>
-/// <param name="RestartNeeded">True when the configured store path differs from the one in use.</param>
-/// <param name="MirroredItems">Items with mirrored artwork.</param>
-/// <param name="LastSync">The last full mirror pass.</param>
-/// <param name="Waiting">Removed items' artwork waiting for a replacement.</param>
+/// <summary>Kept artwork and restore history.</summary>
+/// <param name="Waiting">Artwork waiting for a new copy.</param>
 /// <param name="Restores">Latest restores.</param>
-public sealed record KeeperStatus(
-    string StorePath,
-    bool RestartNeeded,
-    int MirroredItems,
-    SyncSummary? LastSync,
-    IReadOnlyList<WaitingSnapshot> Waiting,
-    IReadOnlyList<RestoreRecord> Restores);
+public sealed record KeeperStatus(IReadOnlyList<WaitingArtwork> Waiting, IReadOnlyList<RestoreRecord> Restores);
 
-/// <summary>A removed item's artwork waiting for a replacement.</summary>
+/// <summary>A replaced item's artwork waiting for its new copy.</summary>
+/// <param name="Id">Entry id.</param>
 /// <param name="Name">Title.</param>
-/// <param name="ItemId">Removed item's id.</param>
-/// <param name="RemovedAt">When it was removed.</param>
-/// <param name="ExpiresAt">When the artwork will be dropped.</param>
+/// <param name="OldPath">Old media file.</param>
+/// <param name="NewPath">New media file, if known.</param>
+/// <param name="Trigger">What triggered it.</param>
+/// <param name="KeptAt">When it was kept.</param>
+/// <param name="ExpiresAt">When it will be dropped.</param>
 /// <param name="Images">Images kept.</param>
-public sealed record WaitingSnapshot(string Name, Guid ItemId, DateTime? RemovedAt, DateTime? ExpiresAt, int Images);
+public sealed record WaitingArtwork(Guid Id, string Name, string OldPath, string? NewPath, string Trigger, DateTime KeptAt, DateTime ExpiresAt, int Images);

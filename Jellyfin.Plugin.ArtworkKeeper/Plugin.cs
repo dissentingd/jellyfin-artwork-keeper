@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Jellyfin.Plugin.ArtworkKeeper.Configuration;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Plugins;
@@ -7,8 +8,8 @@ using MediaBrowser.Model.Serialization;
 namespace Jellyfin.Plugin.ArtworkKeeper;
 
 /// <summary>
-/// Keeps a movie's or episode's artwork when its file is replaced by another copy (an upgrade or a
-/// downgrade), which Jellyfin otherwise treats as a brand-new item with brand-new artwork.
+/// Keeps a movie's or episode's artwork when Radarr/Sonarr replaces or renames its file, which
+/// Jellyfin otherwise treats as a brand-new item with brand-new artwork.
 /// </summary>
 public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
 {
@@ -19,6 +20,11 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
         : base(applicationPaths, xmlSerializer)
     {
         Instance = this;
+        if (string.IsNullOrEmpty(Configuration.WebhookKey))
+        {
+            Configuration.WebhookKey = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+            SaveConfiguration();
+        }
     }
 
     /// <summary>Gets the running instance.</summary>
@@ -31,7 +37,7 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
     public override Guid Id => Guid.Parse("6aef5d64-88ff-475c-89c8-fadeeaebe9cd");
 
     /// <inheritdoc />
-    public override string Description => "Keeps a movie's or episode's artwork when its file is upgraded or downgraded to another copy.";
+    public override string Description => "Keeps a movie's or episode's artwork when Radarr or Sonarr upgrades, downgrades or renames its file.";
 
     /// <inheritdoc />
     public IEnumerable<PluginPageInfo> GetPages() =>
