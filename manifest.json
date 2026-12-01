@@ -1,0 +1,11 @@
+[
+  {
+    "guid": "6aef5d64-88ff-475c-89c8-fadeeaebe9cd",
+    "name": "Artwork Keeper",
+    "description": "Jellyfin gives a replaced file a new item id, so an upgraded or downgraded movie or episode loses its custom artwork. Artwork Keeper keeps each item's artwork (as hard links, no extra space) and puts it on the new copy when it's added.",
+    "overview": "Keep a title's artwork when its file is upgraded or downgraded.",
+    "owner": "dissentingd",
+    "category": "Metadata",
+    "versions": []
+  }
+]

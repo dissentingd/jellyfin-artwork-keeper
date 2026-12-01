@@ -1,0 +1,17 @@
+# Plugin metadata (jprm-compatible). Releases are published by .github/workflows/release.yml.
+name: "Artwork Keeper"
+guid: "6aef5d64-88ff-475c-89c8-fadeeaebe9cd"
+version: "0.1.0.0"
+targetAbi: "12.4.0.0"
+framework: "net10.0"
+owner: "dissentingd"
+overview: "Keep a title's artwork when its file is upgraded or downgraded."
+description: >
+  Jellyfin gives a replaced file a new item id, so an upgraded or downgraded movie or
+  episode loses its custom artwork. Artwork Keeper keeps each item's artwork (as hard
+  links, no extra space) and puts it on the new copy when it's added.
+category: "Metadata"
+artifacts:
+  - "Jellyfin.Plugin.ArtworkKeeper.dll"
+changelog: >
+  See CHANGELOG.md.

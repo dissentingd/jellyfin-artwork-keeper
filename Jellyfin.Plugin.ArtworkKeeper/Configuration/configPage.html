@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Artwork Keeper</title>
+</head>
+<body>
+<div id="artworkKeeperConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-checkbox">
+    <div data-role="content">
+        <div class="content-primary">
+            <style>
+                #artworkKeeperConfigPage .ak-table { width: 100%; border-collapse: collapse; font-size: .9em; }
+                #artworkKeeperConfigPage .ak-table th, #artworkKeeperConfigPage .ak-table td { text-align: left; padding: .35em .5em; border-bottom: 1px solid rgba(128,128,128,.25); }
+                #artworkKeeperConfigPage .ak-muted { opacity: .7; font-size: .9em; }
+                #artworkKeeperConfigPage .ak-warn { color: #e0a030; }
+            </style>
+
+            <h2>Artwork Keeper</h2>
+            <p class="ak-muted">
+                When a movie or episode file is replaced by another copy (an upgrade or a downgrade), Jellyfin
+                treats it as a new item and fetches new artwork. This plugin keeps the old copy's artwork and
+                puts it on the new copy.
+            </p>
+
+            <form id="artworkKeeperForm">
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label><input is="emby-checkbox" type="checkbox" id="Enabled" /><span>Enabled</span></label>
+                </div>
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label><input is="emby-checkbox" type="checkbox" id="IncludeEpisodes" /><span>Include episodes</span></label>
+                    <div class="fieldDescription checkboxFieldDescription">Movies are always covered. Episodes match on the series' id plus season and episode number.</div>
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="number" min="1" max="720" id="WindowHours" label="Window (hours)" />
+                    <div class="fieldDescription">How long a removed item's artwork waits for another copy to be added. A copy added up to this long before the old one disappears counts too.</div>
+                </div>
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label><input is="emby-checkbox" type="checkbox" id="SameLibraryOnly" /><span>Same library only</span></label>
+                    <div class="fieldDescription checkboxFieldDescription">Only move artwork between copies in the same library, e.g. never from a 1080p library onto the same title in a 4K library.</div>
+                </div>
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label><input is="emby-checkbox" type="checkbox" id="AllowCopyFallback" /><span>Copy when hard links aren't possible</span></label>
+                    <div class="fieldDescription checkboxFieldDescription">Artwork is kept as hard links, which take no extra space. If the store is on a different drive from Jellyfin's metadata folder, links fail and artwork is copied instead (uses disk space). Untick to keep nothing rather than copy.</div>
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="text" id="StorePath" label="Store path" />
+                    <div class="fieldDescription">Blank = inside this plugin's data folder. Use a folder on the same drive as Jellyfin's metadata folder. Takes effect after a restart.</div>
+                </div>
+                <button is="emby-button" type="submit" class="raised button-submit block"><span>Save</span></button>
+            </form>
+
+            <h3>Status</h3>
+            <div id="akStatus" class="ak-muted">Loading…</div>
+            <h4>Waiting for a replacement</h4>
+            <div id="akWaiting"></div>
+            <h4>Recent restores</h4>
+            <div id="akRestores"></div>
+        </div>
+    </div>
+
+    <script type="text/javascript">
+        (function () {
+            var pluginId = '6aef5d64-88ff-475c-89c8-fadeeaebe9cd';
+            var page = document.querySelector('#artworkKeeperConfigPage');
+            var bools = ['Enabled', 'IncludeEpisodes', 'SameLibraryOnly', 'AllowCopyFallback'];
+
+            function esc(s) {
+                return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+                    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+                });
+            }
+
+            function when(d) { return d ? new Date(d).toLocaleString() : ''; }
+
+            function table(head, rows) {
+                if (!rows.length) { return '<p class="ak-muted">None.</p>'; }
+                return '<table class="ak-table"><tr>' + head.map(function (h) { return '<th>' + h + '</th>'; }).join('') + '</tr>'
+                    + rows.map(function (r) { return '<tr>' + r.map(function (c) { return '<td>' + esc(c) + '</td>'; }).join('') + '</tr>'; }).join('')
+                    + '</table>';
+            }
+
+            function loadStatus() {
+                ApiClient.ajax({ type: 'GET', url: ApiClient.getUrl('ArtworkKeeper/Status'), dataType: 'json' }).then(function (s) {
+                    var sync = s.LastSync;
+                    var html = 'Store: <code>' + esc(s.StorePath) + '</code><br>'
+                        + 'Items with mirrored artwork: <b>' + s.MirroredItems + '</b><br>'
+                        + (sync
+                            ? 'Last full mirror (' + esc(when(sync.At)) + '): ' + sync.Linked + ' linked, ' + sync.Copied + ' copied, ' + sync.Unstored + ' not stored'
+                            : 'The <i>Mirror artwork</i> task hasn\'t run yet (it runs at startup and daily; run it from Scheduled Tasks to start now).');
+                    if (s.RestartNeeded) {
+                        html += '<br><span class="ak-warn">The store path changed — restart Jellyfin to use it.</span>';
+                    }
+                    if (sync && sync.Copied > 0 && sync.Linked === 0) {
+                        html += '<br><span class="ak-warn">Artwork is being copied, not linked — the store seems to be on a different drive from Jellyfin\'s metadata.</span>';
+                    }
+                    page.querySelector('#akStatus').innerHTML = html;
+                    page.querySelector('#akWaiting').innerHTML = table(['Title', 'Removed', 'Kept until', 'Images'],
+                        s.Waiting.map(function (w) { return [w.Name, when(w.RemovedAt), when(w.ExpiresAt), w.Images]; }));
+                    page.querySelector('#akRestores').innerHTML = table(['When', 'Title', 'Images'],
+                        s.Restores.map(function (r) { return [when(r.At), r.Name, r.Images]; }));
+                });
+            }
+
+            function load() {
+                Dashboard.showLoadingMsg();
+                ApiClient.getPluginConfiguration(pluginId).then(function (config) {
+                    bools.forEach(function (k) { page.querySelector('#' + k).checked = !!config[k]; });
+                    page.querySelector('#WindowHours').value = config.WindowHours;
+                    page.querySelector('#StorePath').value = config.StorePath || '';
+                    Dashboard.hideLoadingMsg();
+                });
+                loadStatus();
+            }
+
+            page.querySelector('#artworkKeeperForm').addEventListener('submit', function (e) {
+                e.preventDefault();
+                Dashboard.showLoadingMsg();
+                ApiClient.getPluginConfiguration(pluginId).then(function (config) {
+                    bools.forEach(function (k) { config[k] = page.querySelector('#' + k).checked; });
+                    config.WindowHours = parseInt(page.querySelector('#WindowHours').value, 10) || 24;
+                    config.StorePath = page.querySelector('#StorePath').value.trim();
+                    ApiClient.updatePluginConfiguration(pluginId, config).then(function (r) {
+                        Dashboard.processPluginConfigurationUpdateResult(r);
+                        loadStatus();
+                    });
+                });
+                return false;
+            });
+
+            page.addEventListener('pageshow', load);
+        })();
+    </script>
+</div>
+</body>
+</html>
