@@ -6,6 +6,15 @@
     "overview": "Keep a title's artwork when Radarr or Sonarr upgrades, downgrades or renames its file.",
     "owner": "dissentingd",
     "category": "Metadata",
-    "versions": []
+    "versions": [
+      {
+        "version": "0.2.0.0",
+        "changelog": "First release. Requires Jellyfin 12.4.\n\n- **Keeps a movie's or episode's artwork when Radarr or Sonarr upgrades, downgrades or renames its\n  file.** Jellyfin treats the new file as a new item and fetches new artwork. The plugin listens to\n  Radarr/Sonarr webhooks (file delete for upgrade, import, rename), copies the old Jellyfin item's images\n  before Jellyfin scans the change, and puts them on the item for the new file when Jellyfin adds it.\n  Matches by the webhook's old → new file paths, or, when only a delete arrived, by same folder plus\n  TMDb/IMDb/TVDb id.\n- **Keeps NFO and artwork files next to the media too.** Radarr and Sonarr delete a movie folder's\n  posters and `movie.nfo`, and an episode's `-thumb.jpg`/`.nfo`, together with the old file on an\n  upgrade (they adopt them as the file's extras on rescan). The plugin copies those when the delete\n  webhook arrives and puts them back next to the new file when the import or rename webhook arrives,\n  before Jellyfin scans. Files named after the media file are renamed to match it. Existing files are\n  never overwritten. Setting: *Keep NFO and artwork files* (on by default).\n- Path mappings for Radarr/Sonarr paths that differ from Jellyfin's. Kept artwork waits up to 30 days\n  (configurable) and survives restarts. The settings page shows the webhook URL, waiting artwork (with a\n  Discard button) and recent restores.\n- Works on any filesystem (mergerfs, NFS, …): everything goes through Jellyfin's own view of the media.",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/dissentingd/jellyfin-artwork-keeper/releases/download/v0.2.0/jellyfin-artwork-keeper_0.2.0.zip",
+        "checksum": "50e27606aca11d47887ff5bbf5aeaa75",
+        "timestamp": "2026-12-02T16:36:05Z"
+      }
+    ]
   }
 ]
