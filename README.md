@@ -32,6 +32,20 @@ Kept artwork waits for its new copy (default 30 days), and survives Jellyfin res
 matter how Jellyfin learns about the new file: autopulse, a targeted-scan plugin, Radarr's own
 Jellyfin connection, or a scheduled scan all work.
 
+### Radarr and Sonarr delete your artwork too
+
+When a movie or episode file is upgraded, Radarr and Sonarr delete the old file's "extra files" with it.
+On every rescan they adopt the artwork and NFOs in the media folder as extras or metadata of the current
+file: `poster.jpg`, `fanart.jpg`, `folder.jpg`, `movie.nfo`, `<episode>-thumb.jpg` and so on. This
+happens whether or not you write metadata from Radarr/Sonarr. So with artwork saved next to the media,
+an upgrade deletes it, permanently if no recycle bin is set.
+
+The plugin still gets there first. Radarr/Sonarr send webhooks (and wait for the reply) before they
+start deleting extras, and the plugin copies the artwork before replying. **Tick "On … File Delete for
+Upgrade"** and keep Jellyfin reachable: if the webhook fails, the deletion goes ahead. NFOs and images
+Jellyfin doesn't use (e.g. a second `folder.png`) are not kept. Jellyfin writes a new NFO for the new
+item, so a recycle bin in Radarr/Sonarr is still worth having.
+
 ## Setup
 
 1. Install the plugin and restart Jellyfin. Requires Jellyfin 12.4.
