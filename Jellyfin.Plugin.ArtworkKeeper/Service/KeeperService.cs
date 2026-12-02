@@ -158,10 +158,12 @@ public sealed class KeeperService(
             return null;
         }
 
+        // The new item is often restored before Jellyfin has read its metadata (no title or episode
+        // numbers yet), so name it after the kept item.
         var count = await RestoreAsync(item, entry, cancellationToken).ConfigureAwait(false);
-        var record = new RestoreRecord(DateTime.UtcNow, facts.Name, path, count);
+        var record = new RestoreRecord(DateTime.UtcNow, entry.Name, path, count);
         store.Consume(entry, record);
-        logger.LogInformation("Artwork Keeper restored {Count} image(s) to {Name} from its replaced copy", count, facts.Name);
+        logger.LogInformation("Artwork Keeper restored {Count} image(s) to {Name} ({Path}) from its replaced copy", count, entry.Name, path);
         return record;
     }
 
