@@ -66,7 +66,7 @@ public class ArtworkKeeperController(KeeperService service, KeptArtworkStore sto
     {
         var retention = TimeSpan.FromDays(Math.Max(1, context.Configuration.RetentionDays));
         return new KeeperStatus(
-            [.. store.Entries().Select(e => new WaitingArtwork(e.Id, e.Name, e.OldPath, e.NewPath, e.Trigger, e.KeptAt, e.KeptAt + retention, e.Images.Count))],
+            [.. store.Entries().Select(e => new WaitingArtwork(e.Id, e.Name, e.OldPath, e.NewPath, e.Trigger, e.KeptAt, e.KeptAt + retention, e.Images.Count, e.Sidecars.Count))],
             store.Restores());
     }
 
@@ -93,4 +93,5 @@ public sealed record KeeperStatus(IReadOnlyList<WaitingArtwork> Waiting, IReadOn
 /// <param name="KeptAt">When it was kept.</param>
 /// <param name="ExpiresAt">When it will be dropped.</param>
 /// <param name="Images">Images kept.</param>
-public sealed record WaitingArtwork(Guid Id, string Name, string OldPath, string? NewPath, string Trigger, DateTime KeptAt, DateTime ExpiresAt, int Images);
+/// <param name="Files">NFO/artwork files kept.</param>
+public sealed record WaitingArtwork(Guid Id, string Name, string OldPath, string? NewPath, string Trigger, DateTime KeptAt, DateTime ExpiresAt, int Images, int Files);

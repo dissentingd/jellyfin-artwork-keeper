@@ -47,8 +47,23 @@ Paths are mapped from Radarr/Sonarr's view to Jellyfin's with `from => to` prefi
 5. Housekeeping, 3 min after startup and then hourly: drop entries older than the retention period, and
    re-queue entries whose new file is already in the library (e.g. added while Jellyfin was down).
 
+## NFO and artwork files next to the media (sidecars)
+
+Radarr and Sonarr adopt the files in a media folder as the current file's extras on every rescan
+(Radarr: `ExistingOtherExtraImporter` for any extension, plus metadata files matching any consumer's
+names even when it's disabled; Sonarr: files that parse to an episode). `ExtraFileService.HandleAsync
+(…FileDeletedEvent)` deletes them with the old file on an upgrade. Webhooks are sent by a synchronous
+handler, and `EventAggregator` starts async handlers only after all sync ones return, so the plugin's
+copy (done before it replies) always comes first unless the webhook fails.
+
+Kept on the delete/import/rename webhook (`Sidecars.Find`): files with `.nfo .jpg .jpeg .png .webp
+.gif .tbn` (≤ 50 MB) named `<media file name>.` or `<media file name>-…` (suffix kept), and, for a
+movie not in a mixed folder, every such file in the folder (name kept). Put back (`PlaceSidecars`) as
+soon as a webhook binds the new path, and again before the image restore for anything still missing.
+Never overwrites; writes via a temp file and a no-overwrite move.
+
 ## Not covered
 
 - File swaps done by hand. Jellyfin's own events come after the artwork is deleted.
-- NFOs and other metadata.
+- Metadata not in an NFO.
 - Series, seasons and other item types.

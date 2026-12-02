@@ -20,6 +20,13 @@ public class PluginConfiguration : BasePluginConfiguration
     /// </summary>
     public string PathMappings { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Gets or sets a value indicating whether NFO and artwork files next to the old media file are
+    /// kept too (all of a movie's folder-wide ones, plus any named after the media file), and put back
+    /// next to the new file — Radarr and Sonarr delete them with the old file on an upgrade.
+    /// </summary>
+    public bool KeepSidecars { get; set; } = true;
+
     /// <summary>Gets or sets how many days kept artwork waits for its new copy before it's dropped.</summary>
     public int RetentionDays { get; set; } = 30;
 

@@ -1,7 +1,7 @@
 # Plugin metadata (jprm-compatible). Releases are published by .github/workflows/release.yml.
 name: "Artwork Keeper"
 guid: "6aef5d64-88ff-475c-89c8-fadeeaebe9cd"
-version: "0.1.0.0"
+version: "0.2.0.0"
 targetAbi: "12.4.0.0"
 framework: "net10.0"
 owner: "dissentingd"

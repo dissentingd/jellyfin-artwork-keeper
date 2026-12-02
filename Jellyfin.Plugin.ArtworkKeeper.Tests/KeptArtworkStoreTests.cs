@@ -59,8 +59,8 @@ public sealed class KeptArtworkStoreTests : IDisposable
         var store = new KeptArtworkStore(_dir.Sub("store"));
         var entry = Keep(store, OldPath);
 
-        Assert.True(store.Bind(OldPath, NewPath));
-        Assert.False(store.Bind("/elsewhere.mkv", NewPath));
+        Assert.NotNull(store.Bind(OldPath, NewPath));
+        Assert.Null(store.Bind("/elsewhere.mkv", NewPath));
         Assert.True(store.IsAwaited(NewPath));
 
         // Even a different title id: the webhook said this file replaced that one.

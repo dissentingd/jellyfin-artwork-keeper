@@ -37,6 +37,10 @@
                 <div class="checkboxContainer checkboxContainer-withDescription">
                     <label><input is="emby-checkbox" type="checkbox" id="Enabled" /><span>Enabled</span></label>
                 </div>
+                <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label><input is="emby-checkbox" type="checkbox" id="KeepSidecars" /><span>Keep NFO and artwork files</span></label>
+                    <div class="fieldDescription checkboxFieldDescription">Also keep the files next to the old file (a movie folder's posters and <code>movie.nfo</code>, an episode's <code>-thumb.jpg</code> and <code>.nfo</code>), and put them back next to the new file, renamed to match it. Radarr and Sonarr delete these on an upgrade. Existing files are never overwritten.</div>
+                </div>
                 <div class="inputContainer">
                     <textarea is="emby-textarea" id="PathMappings" rows="4" label="Path mappings"></textarea>
                     <div class="fieldDescription">
@@ -66,7 +70,7 @@
         (function () {
             var pluginId = '6aef5d64-88ff-475c-89c8-fadeeaebe9cd';
             var page = document.querySelector('#artworkKeeperConfigPage');
-            var bools = ['Enabled', 'MatchInSameFolder'];
+            var bools = ['Enabled', 'MatchInSameFolder', 'KeepSidecars'];
 
             function esc(s) {
                 return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -81,18 +85,18 @@
                     var waiting = page.querySelector('#akWaiting');
                     waiting.className = s.Waiting.length ? '' : 'ak-muted';
                     waiting.innerHTML = !s.Waiting.length ? 'None.' :
-                        '<table class="ak-table"><tr><th>Title</th><th>Old file → new file</th><th>Kept</th><th>Images</th><th></th></tr>'
+                        '<table class="ak-table"><tr><th>Title</th><th>Old file → new file</th><th>Kept</th><th>Kept files</th><th></th></tr>'
                         + s.Waiting.map(function (w) {
                             return '<tr><td>' + esc(w.Name) + '<div class="ak-muted">' + esc(w.Trigger) + '</div></td>'
                                 + '<td>' + esc(w.OldPath) + '<br>→ ' + (w.NewPath ? esc(w.NewPath) : '<i>not known yet</i>') + '</td>'
                                 + '<td>' + esc(when(w.KeptAt)) + '<div class="ak-muted">until ' + esc(when(w.ExpiresAt)) + '</div></td>'
-                                + '<td>' + w.Images + '</td>'
+                                + '<td>' + w.Images + ' images, ' + w.Files + ' files</td>'
                                 + '<td><button is="emby-button" type="button" class="raised ak-discard" data-id="' + esc(w.Id) + '"><span>Discard</span></button></td></tr>';
                         }).join('') + '</table>';
                     page.querySelector('#akRestores').innerHTML = !s.Restores.length ? '<p class="ak-muted">None.</p>' :
-                        '<table class="ak-table"><tr><th>When</th><th>Title</th><th>New file</th><th>Images</th></tr>'
+                        '<table class="ak-table"><tr><th>When</th><th>Title</th><th>New file</th><th>Images</th><th>Files</th></tr>'
                         + s.Restores.map(function (r) {
-                            return '<tr><td>' + esc(when(r.At)) + '</td><td>' + esc(r.Name) + '</td><td>' + esc(r.NewPath) + '</td><td>' + r.Images + '</td></tr>';
+                            return '<tr><td>' + esc(when(r.At)) + '</td><td>' + esc(r.Name) + '</td><td>' + esc(r.NewPath) + '</td><td>' + r.Images + '</td><td>' + (r.Files || 0) + '</td></tr>';
                         }).join('') + '</table>';
                 });
             }

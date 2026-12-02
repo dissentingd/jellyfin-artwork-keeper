@@ -41,10 +41,17 @@ happens whether or not you write metadata from Radarr/Sonarr. So with artwork sa
 an upgrade deletes it, permanently if no recycle bin is set.
 
 The plugin still gets there first. Radarr/Sonarr send webhooks (and wait for the reply) before they
-start deleting extras, and the plugin copies the artwork before replying. **Tick "On … File Delete for
-Upgrade"** and keep Jellyfin reachable: if the webhook fails, the deletion goes ahead. NFOs and images
-Jellyfin doesn't use (e.g. a second `folder.png`) are not kept. Jellyfin writes a new NFO for the new
-item, so a recycle bin in Radarr/Sonarr is still worth having.
+start deleting extras, and the plugin copies the files before replying. **Tick "On … File Delete for
+Upgrade"** and keep Jellyfin reachable: if the webhook fails, the deletion goes ahead.
+
+So besides the images Jellyfin uses, the plugin keeps the **NFO and artwork files next to the old file**:
+for a movie in its own folder, all of the folder's `.nfo`/`.jpg`/`.png`/… files; for anything, the
+files named after the media file (`<file>.nfo`, `<file>-thumb.jpg`). When the import or rename webhook
+says where the new file is, it puts them straight back, before Jellyfin scans. Files named after the
+old media file are renamed to match the new one. Jellyfin then reads them as the new item's own,
+including any metadata edits in the NFO. Files already there are never overwritten. Subtitles are left
+to Radarr/Sonarr. This is all plain file copies through Jellyfin's own view of the media, so it works
+on any filesystem (mergerfs, NFS, …). It can be turned off.
 
 ## Setup
 
@@ -70,8 +77,9 @@ Jellyfin item. That usually means a missing path mapping.
 - **Only changes Radarr/Sonarr report are covered.** If you swap a file by hand, Jellyfin deletes
   the old item's artwork before telling any plugin about it. Artwork stored next to the media
   survives that anyway, but artwork in Jellyfin's metadata folder doesn't.
-- Only images are carried over, not NFO files or other metadata. Watch state already follows the
-  title in Jellyfin.
+- NFO and artwork files next to the media are carried over (see above), but Jellyfin-side metadata
+  that isn't in an NFO (edits in a library that doesn't save NFOs) is not. Watch state already follows
+  the title in Jellyfin.
 
 ## Install
 

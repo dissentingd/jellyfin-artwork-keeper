@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using Jellyfin.Plugin.ArtworkKeeper.Keeper;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Entities;
@@ -16,7 +17,8 @@ namespace Jellyfin.Plugin.ArtworkKeeper.Service;
 /// <param name="Kept">Items whose artwork was kept (or already was).</param>
 /// <param name="Bound">Kept artwork now waiting for a known new file.</param>
 /// <param name="NotFound">Old files with no Jellyfin item (wrong path mapping, or already scanned away).</param>
-public sealed record WebhookResult(string Event, int Kept, int Bound, IReadOnlyList<string> NotFound);
+/// <param name="FilesPlaced">Kept NFO/artwork files put back next to new files.</param>
+public sealed record WebhookResult(string Event, int Kept, int Bound, IReadOnlyList<string> NotFound, int FilesPlaced = 0);
 
 /// <summary>
 /// Keeps a replaced item's artwork when Radarr/Sonarr says its file is being replaced or renamed —
@@ -89,7 +91,7 @@ public sealed class KeeperService(
         var mapper = new PathMapper(context.Configuration.PathMappings);
         var now = DateTime.UtcNow;
         var trigger = $"{arrEvent.Source} {arrEvent.EventType}";
-        int kept = 0, bound = 0;
+        int kept = 0, bound = 0, placed = 0;
         var notFound = new List<string>();
 
         foreach (var oldPath in arrEvent.Keep.Select(mapper.Map).Distinct())
@@ -108,18 +110,37 @@ public sealed class KeeperService(
                 continue;
             }
 
-            if (store.Keep(JellyfinFacts.From(item, kind, libraryManager, paths.InternalMetadataPath), oldPath, now, trigger) is { } entry)
+            // Folder-wide files (poster.jpg, movie.nfo) only for a movie in its own folder; files named
+            // after the media file for anything.
+            IReadOnlyList<SidecarRef> sidecars = context.Configuration.KeepSidecars
+                ? Sidecars.Find(oldPath, includeFolderFiles: item is Movie && !item.IsInMixedFolder)
+                : [];
+            if (store.Keep(JellyfinFacts.From(item, kind, libraryManager, paths.InternalMetadataPath), oldPath, now, trigger, sidecars) is { } entry)
             {
                 kept++;
-                logger.LogInformation("Artwork Keeper kept {Count} image(s) of {Name} ({Trigger})", entry.Images.Count, entry.Name, trigger);
+                logger.LogInformation(
+                    "Artwork Keeper kept {Count} image(s) and {Files} NFO/artwork file(s) of {Name} ({Trigger})",
+                    entry.Images.Count,
+                    entry.Sidecars.Count,
+                    entry.Name,
+                    trigger);
             }
         }
 
         foreach (var (from, to) in arrEvent.Moves.Select(m => (mapper.Map(m.From), mapper.Map(m.To))))
         {
-            if (store.Bind(from, to))
+            if (store.Bind(from, to) is { } entry)
             {
                 bound++;
+
+                // Put the NFO and artwork files back now, before Jellyfin scans the new file, so it
+                // reads them as the new item's own (metadata edits included) instead of fetching new.
+                var files = store.PlaceSidecars(entry, to);
+                placed += files;
+                if (files > 0)
+                {
+                    logger.LogInformation("Artwork Keeper put {Files} NFO/artwork file(s) of {Name} next to {Path}", files, entry.Name, to);
+                }
 
                 // The new copy may already be in the library (scanned before this webhook arrived).
                 if (libraryManager.FindByPath(to, false) is { } newItem)
@@ -137,7 +158,7 @@ public sealed class KeeperService(
                 trigger);
         }
 
-        return new WebhookResult(arrEvent.EventType, kept, bound, notFound);
+        return new WebhookResult(arrEvent.EventType, kept, bound, notFound, placed);
     }
 
     /// <summary>Restores kept artwork onto an item if some is meant for it.</summary>
@@ -160,10 +181,13 @@ public sealed class KeeperService(
 
         // The new item is often restored before Jellyfin has read its metadata (no title or episode
         // numbers yet), so name it after the kept item.
+        // Files still missing (no move webhook came, or something deleted them after the webhook) go
+        // back first; files already there are left alone.
+        var files = store.PlaceSidecars(entry, path);
         var count = await RestoreAsync(item, entry, cancellationToken).ConfigureAwait(false);
-        var record = new RestoreRecord(DateTime.UtcNow, entry.Name, path, count);
+        var record = new RestoreRecord(DateTime.UtcNow, entry.Name, path, count, files);
         store.Consume(entry, record);
-        logger.LogInformation("Artwork Keeper restored {Count} image(s) to {Name} ({Path}) from its replaced copy", count, entry.Name, path);
+        logger.LogInformation("Artwork Keeper restored {Count} image(s) and put back {Files} file(s) to {Name} ({Path}) from its replaced copy", count, files, entry.Name, path);
         return record;
     }
 

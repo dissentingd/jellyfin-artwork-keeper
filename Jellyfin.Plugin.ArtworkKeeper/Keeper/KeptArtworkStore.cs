@@ -19,6 +19,19 @@ public sealed class KeptImage
     public string SourcePath { get; set; } = string.Empty;
 }
 
+/// <summary>A kept NFO or artwork file from next to the old media file.</summary>
+public sealed class KeptSidecar
+{
+    /// <summary>Gets or sets the file name in the entry's folder.</summary>
+    public string File { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets its original file name.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets what followed the old media file's name, for files named after it; null for folder-wide files.</summary>
+    public string? Suffix { get; set; }
+}
+
 /// <summary>A replaced item's artwork, waiting to go onto its new copy.</summary>
 public sealed class KeptArtwork
 {
@@ -51,6 +64,9 @@ public sealed class KeptArtwork
 
     /// <summary>Gets or sets the images.</summary>
     public List<KeptImage> Images { get; set; } = [];
+
+    /// <summary>Gets or sets the NFO and artwork files from next to the old media file.</summary>
+    public List<KeptSidecar> Sidecars { get; set; } = [];
 }
 
 /// <summary>A restore that happened, for the status page.</summary>
@@ -58,7 +74,8 @@ public sealed class KeptArtwork
 /// <param name="Name">Title.</param>
 /// <param name="NewPath">The new copy's file.</param>
 /// <param name="Images">Images put on it.</param>
-public sealed record RestoreRecord(DateTime At, string Name, string NewPath, int Images);
+/// <param name="Files">NFO/artwork files put back next to it.</param>
+public sealed record RestoreRecord(DateTime At, string Name, string NewPath, int Images, int Files = 0);
 
 /// <summary>
 /// Kept artwork on disk: <c>{root}/{entryId}/</c> holds copies of a replaced item's images and a
@@ -99,8 +116,9 @@ public sealed class KeptArtworkStore
     /// <param name="oldPath">Its media file (Jellyfin's view).</param>
     /// <param name="now">Current time.</param>
     /// <param name="trigger">What triggered it.</param>
-    /// <returns>The entry, or null when the item has no image files to keep.</returns>
-    public KeptArtwork? Keep(ItemFacts facts, string oldPath, DateTime now, string trigger)
+    /// <param name="sidecars">NFO and artwork files next to the old media file to keep as well.</param>
+    /// <returns>The entry, or null when there's nothing to keep.</returns>
+    public KeptArtwork? Keep(ItemFacts facts, string oldPath, DateTime now, string trigger, IReadOnlyList<SidecarRef>? sidecars = null)
     {
         lock (_gate)
         {
@@ -136,7 +154,28 @@ public sealed class KeptArtworkStore
                 }
             }
 
-            if (entry.Images.Count == 0)
+            var used = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var sidecar in sidecars ?? [])
+            {
+                var name = Path.GetFileName(sidecar.Path);
+                var file = "sidecar_" + name;
+                if (!used.Add(file))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    File.Copy(sidecar.Path, Path.Combine(dir, file), overwrite: true);
+                    entry.Sidecars.Add(new KeptSidecar { File = file, Name = name, Suffix = sidecar.Suffix });
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Gone or unreadable: keep the rest.
+                }
+            }
+
+            if (entry.Images.Count == 0 && entry.Sidecars.Count == 0)
             {
                 DeleteDir(dir);
                 return null;
@@ -162,19 +201,69 @@ public sealed class KeptArtworkStore
     /// <summary>Records where a kept item's file went.</summary>
     /// <param name="oldPath">Old media file.</param>
     /// <param name="newPath">New media file.</param>
-    /// <returns>True when an entry for the old file exists.</returns>
-    public bool Bind(string oldPath, string newPath)
+    /// <returns>The entry for the old file, or null when there is none.</returns>
+    public KeptArtwork? Bind(string oldPath, string newPath)
     {
         lock (_gate)
         {
             if (FindByOldPath(oldPath) is not { } entry)
             {
-                return false;
+                return null;
             }
 
             entry.NewPath = newPath;
             WriteManifest(entry);
-            return true;
+            return entry;
+        }
+    }
+
+    /// <summary>
+    /// Puts an entry's kept NFO and artwork files next to the new media file: files named after the
+    /// old media file get the new one's name, folder-wide files keep theirs. Files already there are
+    /// never overwritten, so this is safe to repeat and never clobbers what the new copy came with.
+    /// </summary>
+    /// <param name="entry">The entry.</param>
+    /// <param name="newPath">The new media file.</param>
+    /// <returns>How many files were written.</returns>
+    public int PlaceSidecars(KeptArtwork entry, string newPath)
+    {
+        lock (_gate)
+        {
+            var written = 0;
+            var dir = EntryDir(entry.Id);
+            foreach (var sidecar in entry.Sidecars)
+            {
+                var source = Path.Combine(dir, sidecar.File);
+                var destination = Sidecars.Destination(sidecar.Name, sidecar.Suffix, newPath);
+                if (!File.Exists(source) || File.Exists(destination) || !Directory.Exists(Path.GetDirectoryName(destination)))
+                {
+                    continue;
+                }
+
+                var temp = destination + ".artworkkeeper.tmp";
+                try
+                {
+                    File.Copy(source, temp, overwrite: true);
+                    File.Move(temp, destination, overwrite: false);
+                    written++;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Raced with something writing the same file, or not writable: leave it.
+                }
+                finally
+                {
+                    try
+                    {
+                        File.Delete(temp);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                    }
+                }
+            }
+
+            return written;
         }
     }
 

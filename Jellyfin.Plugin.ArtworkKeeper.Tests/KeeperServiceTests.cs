@@ -143,6 +143,47 @@ public sealed class KeeperServiceTests : IDisposable
     }
 
     [Fact]
+    public void UpgradeWebhooksPutNfoAndArtworkFilesBackBeforeJellyfinScans()
+    {
+        var media = _dir.Sub("media").Replace('\\', '/');
+        _config.PathMappings = "/movies => " + media;
+        var folder = media + "/The Matrix (1999)";
+        _dir.File("media/The Matrix (1999)/poster.jpg", "custom poster");
+        _dir.File("media/The Matrix (1999)/movie.nfo", "<movie><title>My edit</title></movie>");
+        _dir.File("media/The Matrix (1999)/The Matrix (1999) Bluray-1080p-thumb.jpg", "thumb");
+        Movie(folder + "/The Matrix (1999) Bluray-1080p.mkv", "603", ("Primary", "custom poster"));
+
+        // Radarr: delete-for-upgrade webhook, then it deletes the folder's files as the old copy's extras.
+        var deleted = _service.HandleWebhook(new ArrEvent("MovieFileDelete", "Radarr", [OldFile], []));
+        File.Delete(folder + "/poster.jpg");
+        File.Delete(folder + "/movie.nfo");
+        File.Delete(folder + "/The Matrix (1999) Bluray-1080p-thumb.jpg");
+
+        // Import webhook: the files are back before Jellyfin has even seen the new file.
+        var imported = _service.HandleWebhook(new ArrEvent("Download", "Radarr", [OldFile], [(OldFile, NewFile)]));
+
+        Assert.Equal(1, deleted.Kept);
+        Assert.Equal(3, imported.FilesPlaced);
+        Assert.Equal("custom poster", File.ReadAllText(folder + "/poster.jpg"));
+        Assert.Equal("<movie><title>My edit</title></movie>", File.ReadAllText(folder + "/movie.nfo"));
+        Assert.Equal("thumb", File.ReadAllText(folder + "/The Matrix (1999) Remux-2160p-thumb.jpg"));
+    }
+
+    [Fact]
+    public void SidecarsCanBeTurnedOff()
+    {
+        var media = _dir.Sub("media").Replace('\\', '/');
+        _config.PathMappings = "/movies => " + media;
+        _config.KeepSidecars = false;
+        _dir.File("media/The Matrix (1999)/movie.nfo", "nfo");
+        Movie(media + "/The Matrix (1999)/The Matrix (1999) Bluray-1080p.mkv", "603", ("Primary", "p"));
+
+        _service.HandleWebhook(new ArrEvent("MovieFileDelete", "Radarr", [OldFile], []));
+
+        Assert.Empty(_store.Entries().Single().Sidecars);
+    }
+
+    [Fact]
     public void UnknownPathsAreReported()
     {
         var result = _service.HandleWebhook(new ArrEvent("MovieFileDelete", "Radarr", ["/movies/Missing/missing.mkv"], []));
