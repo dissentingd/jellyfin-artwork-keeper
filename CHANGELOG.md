@@ -2,20 +2,25 @@
 
 ## 0.2.0
 
+First release. Requires Jellyfin 12.4.
+
+- **Keeps a movie's or episode's artwork when Radarr or Sonarr upgrades, downgrades or renames its
+  file.** Jellyfin treats the new file as a new item and fetches new artwork. The plugin listens to
+  Radarr/Sonarr webhooks (file delete for upgrade, import, rename), copies the old Jellyfin item's images
+  before Jellyfin scans the change, and puts them on the item for the new file when Jellyfin adds it.
+  Matches by the webhook's old → new file paths, or, when only a delete arrived, by same folder plus
+  TMDb/IMDb/TVDb id.
 - **Keeps NFO and artwork files next to the media too.** Radarr and Sonarr delete a movie folder's
   posters and `movie.nfo`, and an episode's `-thumb.jpg`/`.nfo`, together with the old file on an
-  upgrade (they adopt them as the file's extras on rescan). The plugin now copies those when the delete
-  webhook arrives, and puts them back next to the new file when the import or rename webhook arrives,
+  upgrade (they adopt them as the file's extras on rescan). The plugin copies those when the delete
+  webhook arrives and puts them back next to the new file when the import or rename webhook arrives,
   before Jellyfin scans. Files named after the media file are renamed to match it. Existing files are
-  never overwritten. New setting *Keep NFO and artwork files* (on by default).
-- Restores are named after the kept item (they often run before Jellyfin has identified the new one).
+  never overwritten. Setting: *Keep NFO and artwork files* (on by default).
+- Path mappings for Radarr/Sonarr paths that differ from Jellyfin's. Kept artwork waits up to 30 days
+  (configurable) and survives restarts. The settings page shows the webhook URL, waiting artwork (with a
+  Discard button) and recent restores.
+- Works on any filesystem (mergerfs, NFS, …): everything goes through Jellyfin's own view of the media.
 
 ## 0.1.0
 
-- First version. Listens to Radarr and Sonarr webhooks (file delete for upgrade, import, rename), keeps
-  the old Jellyfin item's artwork before Jellyfin scans the change, and puts it on the item for the new
-  file when Jellyfin adds it. Matches by the webhook's old → new file paths, or (when only a delete
-  arrived) by same folder plus TMDb/IMDb/TVDb id.
-- Path mappings for Radarr/Sonarr paths that differ from Jellyfin's; kept artwork waits up to 30 days
-  (configurable) and survives restarts; a settings page shows the webhook URL, waiting artwork and recent
-  restores.
+Not released. The first build, used for testing.
