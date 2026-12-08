@@ -37,7 +37,7 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
     public override Guid Id => Guid.Parse("6aef5d64-88ff-475c-89c8-fadeeaebe9cd");
 
     /// <inheritdoc />
-    public override string Description => "Keeps a movie's or episode's artwork when Radarr or Sonarr upgrades, downgrades or renames its file.";
+    public override string Description => "Keeps a movie's or episode's artwork when Radarr, Sonarr or another tool upgrades, downgrades or renames its file.";
 
     /// <inheritdoc />
     public IEnumerable<PluginPageInfo> GetPages() =>

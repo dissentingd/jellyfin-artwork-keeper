@@ -33,6 +33,15 @@
                 immediately. The URL must be one Radarr/Sonarr can reach. Keep the key private.
             </p>
 
+            <h3>Other tools</h3>
+            <p>Tdarr, Unmanic, FileBot or a script can POST JSON to this URL when they replace or rename a file:</p>
+            <p class="ak-url" id="akReplaceUrl"></p>
+            <p class="ak-muted">
+                Body: <code>{"old": "/path/old.avi", "new": "/path/new.mkv"}</code>, sent before Jellyfin scans the
+                change. Leave out <code>new</code> to keep the artwork before the file is replaced. Several files:
+                <code>{"files": [ … ]}</code>. Uses the same path mappings.
+            </p>
+
             <form id="artworkKeeperForm">
                 <div class="checkboxContainer checkboxContainer-withDescription">
                     <label><input is="emby-checkbox" type="checkbox" id="Enabled" /><span>Enabled</span></label>
@@ -108,6 +117,7 @@
                     page.querySelector('#PathMappings').value = config.PathMappings || '';
                     page.querySelector('#RetentionDays').value = config.RetentionDays;
                     page.querySelector('#akWebhookUrl').textContent = ApiClient.getUrl('ArtworkKeeper/Webhook', { key: config.WebhookKey });
+                    page.querySelector('#akReplaceUrl').textContent = ApiClient.getUrl('ArtworkKeeper/Replace', { key: config.WebhookKey });
                     Dashboard.hideLoadingMsg();
                 });
                 loadStatus();

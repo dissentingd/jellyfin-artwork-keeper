@@ -79,11 +79,11 @@ public static class ArrWebhook
         return new ArrEvent(eventType, source, keep, moves);
     }
 
-    private static bool SamePath(string a, string b) => string.Equals(a, b, StringComparison.Ordinal);
+    internal static bool SamePath(string a, string b) => string.Equals(a, b, StringComparison.Ordinal);
 
     private static bool Has(JsonElement e, string name) => Obj(e, name) is not null;
 
-    private static JsonElement? Obj(JsonElement? e, string name)
+    internal static JsonElement? Obj(JsonElement? e, string name)
     {
         if (e is not { ValueKind: JsonValueKind.Object } o)
         {
@@ -101,9 +101,9 @@ public static class ArrWebhook
         return null;
     }
 
-    private static string? Str(JsonElement? e, string name) =>
+    internal static string? Str(JsonElement? e, string name) =>
         Obj(e, name) is { ValueKind: JsonValueKind.String } v && v.GetString() is { Length: > 0 } s ? s : null;
 
-    private static IEnumerable<JsonElement> Arr(JsonElement e, string name) =>
+    internal static IEnumerable<JsonElement> Arr(JsonElement e, string name) =>
         Obj(e, name) is { ValueKind: JsonValueKind.Array } a ? a.EnumerateArray().ToList() : [];
 }

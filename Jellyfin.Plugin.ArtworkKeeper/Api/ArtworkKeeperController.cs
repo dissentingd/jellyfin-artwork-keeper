@@ -9,7 +9,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Jellyfin.Plugin.ArtworkKeeper.Api;
 
-/// <summary>The Radarr/Sonarr webhook, and admin endpoints behind the settings page.</summary>
+/// <summary>The Radarr/Sonarr webhook, the generic replace call, and admin endpoints behind the settings page.</summary>
 /// <param name="service">The keeper service.</param>
 /// <param name="store">Kept artwork.</param>
 /// <param name="context">The plugin's settings.</param>
@@ -29,7 +29,26 @@ public class ArtworkKeeperController(KeeperService service, KeptArtworkStore sto
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    public async Task<ActionResult<WebhookResult>> Webhook([FromQuery] string? key)
+    public Task<ActionResult<WebhookResult>> Webhook([FromQuery] string? key) =>
+        Receive(key, ArrWebhook.Parse, "Not a Radarr/Sonarr webhook payload.");
+
+    /// <summary>
+    /// Tells the plugin a media file is being, or was, replaced or renamed by any other tool (Tdarr,
+    /// Unmanic, FileBot, a script). Body: <c>{"old": "…", "new": "…"}</c>; <c>new</c> may be left out
+    /// to keep the artwork before the file is replaced, and <c>{"files": [ … ]}</c> sends several.
+    /// Same key and path mappings as the Radarr/Sonarr webhook.
+    /// </summary>
+    /// <param name="key">The plugin's webhook key.</param>
+    /// <returns>What was done.</returns>
+    [HttpPost("Replace")]
+    [AllowAnonymous]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public Task<ActionResult<WebhookResult>> Replace([FromQuery] string? key) =>
+        Receive(key, ReplaceRequest.Parse, "Expected {\"old\": \"…\", \"new\": \"…\"} or {\"files\": [ … ]}.");
+
+    private async Task<ActionResult<WebhookResult>> Receive(string? key, Func<string, ArrEvent> parse, string badRequest)
     {
         var expected = context.Configuration.WebhookKey;
         if (string.IsNullOrEmpty(expected) || key is null
@@ -43,11 +62,11 @@ public class ArtworkKeeperController(KeeperService service, KeptArtworkStore sto
         ArrEvent arrEvent;
         try
         {
-            arrEvent = ArrWebhook.Parse(body);
+            arrEvent = parse(body);
         }
         catch (JsonException)
         {
-            return BadRequest("Not a Radarr/Sonarr webhook payload.");
+            return BadRequest(badRequest);
         }
 
         if (!context.Configuration.Enabled || arrEvent.IsEmpty)

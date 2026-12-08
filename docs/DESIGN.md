@@ -27,6 +27,10 @@ is not relied on.
 | `Rename` | After renaming | Keep and bind each `previousPath` → `path` |
 | anything else (`Test`, `Grab`, …) | | Ignored, 200 OK |
 
+Other tools use `POST /ArtworkKeeper/Replace?key=…` (`ReplaceRequest`): `{"old", "new"}` keeps `old`
+and binds it to `new`, like a rename; `old` alone keeps it, like a delete for upgrade. `{"files": […]}`
+or a top-level array carries several. Same key, path mappings and handling as the webhook.
+
 Paths are mapped from Radarr/Sonarr's view to Jellyfin's with `from => to` prefix rules (longest wins).
 
 ## Flow

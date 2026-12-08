@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Works with tools other than Radarr and Sonarr.** `POST /ArtworkKeeper/Replace?key=…` with
+  `{"old": "…", "new": "…"}` (or `{"files": […]}`) lets Tdarr, Unmanic, FileBot or a script report a
+  replaced or renamed file. Leave out `new` to keep the artwork before the file is replaced. Same key
+  and path mappings as the webhook; the settings page shows the URL.
+
 ## 0.2.0
 
 First release. Requires Jellyfin 12.4.

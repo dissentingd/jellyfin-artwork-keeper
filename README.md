@@ -1,7 +1,8 @@
 # Artwork Keeper
 
 A Jellyfin plugin that keeps a movie's or episode's artwork when Radarr or Sonarr upgrades,
-downgrades or renames its file.
+downgrades or renames its file, or when any other tool that can send a webhook (Tdarr, Unmanic,
+FileBot, a script) replaces or renames it.
 
 ## The problem
 
@@ -65,6 +66,28 @@ on any filesystem (mergerfs, NFS, …). It can be turned off.
 4. If Radarr/Sonarr see your media under different paths from Jellyfin (different containers), add
    **path mappings**, e.g. `/movies => /data/Movies`.
 
+### Other tools (Tdarr, Unmanic, FileBot, scripts)
+
+Anything that replaces or renames media files can tell the plugin directly. POST JSON to the
+**replace URL** from the settings page (same key and path mappings as the webhook):
+
+```
+{"old": "/movies/Film (1999)/Film.avi", "new": "/movies/Film (1999)/Film.mkv", "source": "Tdarr"}
+```
+
+- Send it **before Jellyfin scans the change**, or the old item is already gone. Best is a call with
+  only `old` *before* the file is replaced (that keeps the artwork) and one with `old` and `new`
+  afterwards (that says where it goes). If only the first one comes, the artwork goes to a new item in
+  the same folder with the same TMDb/IMDb/TVDb id.
+- Several files at once: `{"files": [{"old": "…", "new": "…"}, …]}`.
+- `source` is optional; it names the tool in the log and on the settings page.
+
+For example, with curl:
+
+```
+curl -X POST -H 'Content-Type: application/json'   -d '{"old": "/movies/Film (1999)/Film.avi", "new": "/movies/Film (1999)/Film.mkv"}'   'http://jellyfin:8096/ArtworkKeeper/Replace?key=…'
+```
+
 The settings page lists the artwork waiting for a new copy (with a Discard button) and recent restores.
 The webhook's reply (visible in Radarr/Sonarr's logs) says what was kept and which paths had no
 Jellyfin item. That usually means a missing path mapping.
@@ -74,7 +97,8 @@ Jellyfin item. That usually means a missing path mapping.
 - **Turn off Jellyfin's real-time monitoring** for these libraries, or at least don't rely on it.
   With it on, Jellyfin may scan the change away before the webhook arrives. The delete-for-upgrade
   webhook gives the most margin.
-- **Only changes Radarr/Sonarr report are covered.** If you swap a file by hand, Jellyfin deletes
+- **Only changes Radarr/Sonarr or a replace call report are covered.** If you swap a file by hand
+  without telling the plugin, Jellyfin deletes
   the old item's artwork before telling any plugin about it. Artwork stored next to the media
   survives that anyway, but artwork in Jellyfin's metadata folder doesn't.
 - NFO and artwork files next to the media are carried over (see above), but Jellyfin-side metadata
