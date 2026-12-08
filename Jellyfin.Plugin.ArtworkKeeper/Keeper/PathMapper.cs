@@ -3,11 +3,13 @@ namespace Jellyfin.Plugin.ArtworkKeeper.Keeper;
 /// <summary>
 /// Translates Radarr/Sonarr paths into Jellyfin's (they usually run in different containers with
 /// different mount points). Rules are <c>from =&gt; to</c> prefixes, one per line; the longest
-/// matching prefix wins; a path no rule matches is used as is.
+/// matching prefix wins; a path no rule matches is used as is. Either side may be a Windows path
+/// (<c>D:\Movies</c>, <c>\\nas\media</c>): those match case-insensitively, and a Windows target
+/// gets backslashes.
 /// </summary>
 public sealed class PathMapper
 {
-    private readonly List<(string From, string To)> _rules;
+    private readonly List<Rule> _rules;
 
     /// <summary>Initializes a new instance of the <see cref="PathMapper"/> class.</summary>
     /// <param name="rules">Rules text: lines of <c>from =&gt; to</c>; blank lines and <c>#</c> comments are ignored.</param>
@@ -19,8 +21,8 @@ public sealed class PathMapper
             .Where(l => l.Length > 0 && !l.StartsWith('#'))
             .Select(l => l.Split("=>", 2, StringSplitOptions.TrimEntries))
             .Where(p => p.Length == 2 && p[0].Length > 0 && p[1].Length > 0)
-            .Select(p => (Trim(p[0]), Trim(p[1])))
-            .OrderByDescending(r => r.Item1.Length)];
+            .Select(p => new Rule(Normalise(p[0]), Normalise(p[1]), IsWindows(p[0]), IsWindows(p[1])))
+            .OrderByDescending(r => r.From.Length)];
     }
 
     /// <summary>Gets the number of rules.</summary>
@@ -32,16 +34,26 @@ public sealed class PathMapper
     public string Map(string path)
     {
         var normalised = path.Replace('\\', '/');
-        foreach (var (from, to) in _rules)
+        foreach (var rule in _rules)
         {
-            if (normalised.Equals(from, StringComparison.Ordinal) || normalised.StartsWith(from + "/", StringComparison.Ordinal))
+            var comparison = rule.FromWindows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (normalised.Equals(rule.From, comparison) || normalised.StartsWith(rule.From + "/", comparison))
             {
-                return to + normalised[from.Length..];
+                var mapped = rule.To + normalised[rule.From.Length..];
+                return rule.ToWindows ? mapped.Replace('/', '\\') : mapped;
             }
         }
 
         return path;
     }
 
-    private static string Trim(string prefix) => prefix.Replace('\\', '/').TrimEnd('/');
+    /// <summary>Whether a path is written Windows-style: a drive letter or a UNC share.</summary>
+    /// <param name="path">The path.</param>
+    /// <returns>True for <c>D:\…</c>, <c>D:/…</c> or <c>\\server\…</c>.</returns>
+    public static bool IsWindows(string path) =>
+        (path.Length >= 2 && char.IsAsciiLetter(path[0]) && path[1] == ':') || path.StartsWith(@"\\", StringComparison.Ordinal);
+
+    private static string Normalise(string prefix) => prefix.Replace('\\', '/').TrimEnd('/');
+
+    private sealed record Rule(string From, string To, bool FromWindows, bool ToWindows);
 }

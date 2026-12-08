@@ -27,6 +27,13 @@ public class PluginConfiguration : BasePluginConfiguration
     /// </summary>
     public bool KeepSidecars { get; set; } = true;
 
+    /// <summary>
+    /// Gets or sets a value indicating whether the old item's metadata (title, overview, people, tags,
+    /// ratings, provider ids, locked fields) goes onto the new item too, so hand edits survive even
+    /// where no NFO can be written next to the media.
+    /// </summary>
+    public bool KeepMetadata { get; set; } = true;
+
     /// <summary>Gets or sets how many days kept artwork waits for its new copy before it's dropped.</summary>
     public int RetentionDays { get; set; } = 30;
 

@@ -67,7 +67,15 @@ public sealed class KeptArtwork
 
     /// <summary>Gets or sets the NFO and artwork files from next to the old media file.</summary>
     public List<KeptSidecar> Sidecars { get; set; } = [];
+
+    /// <summary>Gets or sets the old item's metadata, as Jellyfin had it.</summary>
+    public KeptMetadata? Metadata { get; set; }
 }
+
+/// <summary>What putting kept NFO/artwork files back did.</summary>
+/// <param name="Written">Files put back.</param>
+/// <param name="Failed">Files that couldn't be written (e.g. the media folder is read-only to Jellyfin).</param>
+public sealed record SidecarPlacement(int Written, int Failed);
 
 /// <summary>A restore that happened, for the status page.</summary>
 /// <param name="At">When.</param>
@@ -75,7 +83,9 @@ public sealed class KeptArtwork
 /// <param name="NewPath">The new copy's file.</param>
 /// <param name="Images">Images put on it.</param>
 /// <param name="Files">NFO/artwork files put back next to it.</param>
-public sealed record RestoreRecord(DateTime At, string Name, string NewPath, int Images, int Files = 0);
+/// <param name="FilesNotWritten">NFO/artwork files that couldn't be written next to it.</param>
+/// <param name="Metadata">Whether the old item's metadata was put on it.</param>
+public sealed record RestoreRecord(DateTime At, string Name, string NewPath, int Images, int Files = 0, int FilesNotWritten = 0, bool Metadata = false);
 
 /// <summary>
 /// Kept artwork on disk: <c>{root}/{entryId}/</c> holds copies of a replaced item's images and a
@@ -117,8 +127,9 @@ public sealed class KeptArtworkStore
     /// <param name="now">Current time.</param>
     /// <param name="trigger">What triggered it.</param>
     /// <param name="sidecars">NFO and artwork files next to the old media file to keep as well.</param>
+    /// <param name="metadata">The item's metadata to keep as well.</param>
     /// <returns>The entry, or null when there's nothing to keep.</returns>
-    public KeptArtwork? Keep(ItemFacts facts, string oldPath, DateTime now, string trigger, IReadOnlyList<SidecarRef>? sidecars = null)
+    public KeptArtwork? Keep(ItemFacts facts, string oldPath, DateTime now, string trigger, IReadOnlyList<SidecarRef>? sidecars = null, KeptMetadata? metadata = null)
     {
         lock (_gate)
         {
@@ -137,6 +148,7 @@ public sealed class KeptArtworkStore
                 Keys = [.. facts.Keys],
                 KeptAt = now,
                 Trigger = trigger,
+                Metadata = metadata,
             };
             var dir = EntryDir(entry.Id);
             Directory.CreateDirectory(dir);
@@ -175,7 +187,7 @@ public sealed class KeptArtworkStore
                 }
             }
 
-            if (entry.Images.Count == 0 && entry.Sidecars.Count == 0)
+            if (entry.Images.Count == 0 && entry.Sidecars.Count == 0 && entry.Metadata is null)
             {
                 DeleteDir(dir);
                 return null;
@@ -224,12 +236,12 @@ public sealed class KeptArtworkStore
     /// </summary>
     /// <param name="entry">The entry.</param>
     /// <param name="newPath">The new media file.</param>
-    /// <returns>How many files were written.</returns>
-    public int PlaceSidecars(KeptArtwork entry, string newPath)
+    /// <returns>How many files were written, and how many couldn't be.</returns>
+    public SidecarPlacement PlaceSidecars(KeptArtwork entry, string newPath)
     {
         lock (_gate)
         {
-            var written = 0;
+            int written = 0, failed = 0;
             var dir = EntryDir(entry.Id);
             foreach (var sidecar in entry.Sidecars)
             {
@@ -249,7 +261,11 @@ public sealed class KeptArtworkStore
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    // Raced with something writing the same file, or not writable: leave it.
+                    // Not writable (read-only media), or raced with something writing the same file.
+                    if (!File.Exists(destination))
+                    {
+                        failed++;
+                    }
                 }
                 finally
                 {
@@ -263,7 +279,7 @@ public sealed class KeptArtworkStore
                 }
             }
 
-            return written;
+            return new SidecarPlacement(written, failed);
         }
     }
 

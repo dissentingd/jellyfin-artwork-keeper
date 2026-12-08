@@ -6,6 +6,18 @@
   `{"old": "…", "new": "…"}` (or `{"files": […]}`) lets Tdarr, Unmanic, FileBot or a script report a
   replaced or renamed file. Leave out `new` to keep the artwork before the file is replaced. Same key
   and path mappings as the webhook; the settings page shows the URL.
+- **Keeps metadata too.** Title, overview, people, tags, genres, ratings, provider ids and locked fields
+  go from the old item onto the new one, so hand edits survive even where no NFO can be written next
+  to the media, or the library doesn't save NFOs. Setting: *Keep metadata* (on by default).
+- **Path mapping help.** When a webhook names a path Jellyfin doesn't have, the plugin works out the
+  mapping that would find it and suggests it in the webhook reply, the log and the settings page (one
+  click to add). A *Check a path* box shows what the plugin makes of any Radarr/Sonarr path.
+- **Windows paths in mappings work.** A Windows target (`D:\Movies`, `\\server\share`) now gets
+  backslashes, and Windows prefixes match regardless of case.
+- **The key can go in the webhook's Password field** (HTTP Basic auth, any username) instead of the
+  URL, keeping it out of proxy logs.
+- NFO/artwork files that can't be written next to the new file (read-only media) are counted and shown
+  in the webhook reply and the restores list.
 
 ## 0.2.0
 

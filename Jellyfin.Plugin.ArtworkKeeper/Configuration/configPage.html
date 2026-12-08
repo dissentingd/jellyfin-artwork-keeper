@@ -30,7 +30,13 @@
                 Tick <b>On Import</b> (On File Import / On File Upgrade), <b>On Rename</b>, and
                 <b>On Movie File Delete</b> / <b>On Episode File Delete</b> with <b>For Upgrade</b>. The delete event
                 arrives first, before the new file is moved in, so the artwork is kept even if a scan follows
-                immediately. The URL must be one Radarr/Sonarr can reach. Keep the key private.
+                immediately. Keep the key private.
+            </p>
+            <p class="ak-muted">
+                The URL must be one Radarr/Sonarr can reach. This is the address your browser uses; behind a reverse
+                proxy with a login, use Jellyfin's internal address instead (in Docker, often <code>http://jellyfin:8096</code>).
+                To keep the key out of URLs and proxy logs, leave out <code>?key=…</code> and put the key in the
+                webhook's <b>Password</b> field instead (any username).
             </p>
 
             <h3>Other tools</h3>
@@ -47,16 +53,21 @@
                     <label><input is="emby-checkbox" type="checkbox" id="Enabled" /><span>Enabled</span></label>
                 </div>
                 <div class="checkboxContainer checkboxContainer-withDescription">
+                    <label><input is="emby-checkbox" type="checkbox" id="KeepMetadata" /><span>Keep metadata</span></label>
+                    <div class="fieldDescription checkboxFieldDescription">Also put the old item's metadata on the new one: title, overview, people, tags, genres, ratings, provider ids and locked fields. Your edits survive even when no NFO can be written next to the media.</div>
+                </div>
+                <div class="checkboxContainer checkboxContainer-withDescription">
                     <label><input is="emby-checkbox" type="checkbox" id="KeepSidecars" /><span>Keep NFO and artwork files</span></label>
-                    <div class="fieldDescription checkboxFieldDescription">Also keep the files next to the old file (a movie folder's posters and <code>movie.nfo</code>, an episode's <code>-thumb.jpg</code> and <code>.nfo</code>), and put them back next to the new file, renamed to match it. Radarr and Sonarr delete these on an upgrade. Existing files are never overwritten.</div>
+                    <div class="fieldDescription checkboxFieldDescription">Also keep the files next to the old file (a movie folder's posters and <code>movie.nfo</code>, an episode's <code>-thumb.jpg</code> and <code>.nfo</code>), and put them back next to the new file, renamed to match it. Radarr and Sonarr delete these on an upgrade. Existing files are never overwritten. Needs write access to the media folders; without it, images and metadata still go on through Jellyfin.</div>
                 </div>
                 <div class="inputContainer">
                     <textarea is="emby-textarea" id="PathMappings" rows="4" label="Path mappings"></textarea>
                     <div class="fieldDescription">
                         If Radarr/Sonarr see your media under different paths from Jellyfin, map them, one per line:
-                        <code>/movies =&gt; /data/Movies</code>. Longest prefix wins.
+                        <code>/movies =&gt; /data/Movies</code>. Longest prefix wins. Windows paths work too.
                     </div>
                 </div>
+                <div id="akSuggestions"></div>
                 <div class="inputContainer">
                     <input is="emby-input" type="number" min="1" max="365" id="RetentionDays" label="Keep artwork for (days)" />
                     <div class="fieldDescription">How long kept artwork waits for its new copy to appear in Jellyfin.</div>
@@ -67,6 +78,14 @@
                 </div>
                 <button is="emby-button" type="submit" class="raised button-submit block"><span>Save</span></button>
             </form>
+
+            <h3>Check a path</h3>
+            <p class="ak-muted">Paste a media file's path as Radarr/Sonarr shows it, to see whether the plugin finds it in Jellyfin.</p>
+            <div class="inputContainer">
+                <input is="emby-input" type="text" id="akCheckPath" label="Radarr/Sonarr path" />
+            </div>
+            <button is="emby-button" type="button" class="raised" id="akCheckButton"><span>Check</span></button>
+            <div id="akCheckResult"></div>
 
             <h3>Waiting for a new copy</h3>
             <div id="akWaiting" class="ak-muted">Loading…</div>
@@ -79,7 +98,7 @@
         (function () {
             var pluginId = '6aef5d64-88ff-475c-89c8-fadeeaebe9cd';
             var page = document.querySelector('#artworkKeeperConfigPage');
-            var bools = ['Enabled', 'MatchInSameFolder', 'KeepSidecars'];
+            var bools = ['Enabled', 'MatchInSameFolder', 'KeepSidecars', 'KeepMetadata'];
 
             function esc(s) {
                 return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -99,16 +118,46 @@
                             return '<tr><td>' + esc(w.Name) + '<div class="ak-muted">' + esc(w.Trigger) + '</div></td>'
                                 + '<td>' + esc(w.OldPath) + '<br>→ ' + (w.NewPath ? esc(w.NewPath) : '<i>not known yet</i>') + '</td>'
                                 + '<td>' + esc(when(w.KeptAt)) + '<div class="ak-muted">until ' + esc(when(w.ExpiresAt)) + '</div></td>'
-                                + '<td>' + w.Images + ' images, ' + w.Files + ' files</td>'
+                                + '<td>' + w.Images + ' images, ' + w.Files + ' files' + (w.Metadata ? ', metadata' : '') + '</td>'
                                 + '<td><button is="emby-button" type="button" class="raised ak-discard" data-id="' + esc(w.Id) + '"><span>Discard</span></button></td></tr>';
                         }).join('') + '</table>';
                     page.querySelector('#akRestores').innerHTML = !s.Restores.length ? '<p class="ak-muted">None.</p>' :
-                        '<table class="ak-table"><tr><th>When</th><th>Title</th><th>New file</th><th>Images</th><th>Files</th></tr>'
+                        '<table class="ak-table"><tr><th>When</th><th>Title</th><th>New file</th><th>Images</th><th>Files</th><th>Metadata</th></tr>'
                         + s.Restores.map(function (r) {
-                            return '<tr><td>' + esc(when(r.At)) + '</td><td>' + esc(r.Name) + '</td><td>' + esc(r.NewPath) + '</td><td>' + r.Images + '</td><td>' + (r.Files || 0) + '</td></tr>';
+                            return '<tr><td>' + esc(when(r.At)) + '</td><td>' + esc(r.Name) + '</td><td>' + esc(r.NewPath) + '</td><td>' + r.Images + '</td><td>' + (r.Files || 0)
+                                + (r.FilesNotWritten ? ' <span class="ak-muted">(' + r.FilesNotWritten + ' not writable)</span>' : '')
+                                + '</td><td>' + (r.Metadata ? 'yes' : '') + '</td></tr>';
                         }).join('') + '</table>';
+                    var suggestions = s.Suggestions || [];
+                    page.querySelector('#akSuggestions').innerHTML = !suggestions.length ? '' :
+                        '<p><b>Suggested path mappings</b> <span class="ak-muted">(from paths Jellyfin didn\'t know)</span></p>'
+                        + suggestions.map(function (m) {
+                            return '<p><code>' + esc(m.Rule) + '</code> <span class="ak-muted">from ' + esc(m.Example) + '</span> '
+                                + '<button is="emby-button" type="button" class="raised ak-add-mapping" data-rule="' + esc(m.Rule) + '"><span>Add</span></button></p>';
+                        }).join('');
                 });
             }
+
+            page.querySelector('#akSuggestions').addEventListener('click', function (e) {
+                var button = e.target.closest('.ak-add-mapping');
+                if (!button) { return; }
+                var area = page.querySelector('#PathMappings');
+                area.value = (area.value.replace(/\s+$/, '') + '\n' + button.getAttribute('data-rule')).replace(/^\n/, '');
+                button.parentNode.remove();
+                Dashboard.alert('Added. Save to use it.');
+            });
+
+            page.querySelector('#akCheckButton').addEventListener('click', function () {
+                var path = page.querySelector('#akCheckPath').value.trim();
+                var out = page.querySelector('#akCheckResult');
+                if (!path) { return; }
+                ApiClient.ajax({ type: 'GET', url: ApiClient.getUrl('ArtworkKeeper/CheckPath', { path: path }), dataType: 'json' }).then(function (r) {
+                    out.innerHTML = '<p>Jellyfin path: <code>' + esc(r.Mapped) + '</code></p>'
+                        + (r.Item ? '<p>Found: <b>' + esc(r.Item) + '</b></p>'
+                            : '<p>No Jellyfin item there' + (r.FolderExists ? ' (the folder exists: the mapping is right, the file just isn\'t in the library)' : ', and Jellyfin can\'t see that folder.') + '</p>')
+                        + (r.Suggestion ? '<p>Try this mapping: <code>' + esc(r.Suggestion) + '</code></p>' : '');
+                });
+            });
 
             function load() {
                 Dashboard.showLoadingMsg();

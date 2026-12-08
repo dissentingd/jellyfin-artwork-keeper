@@ -1,3 +1,4 @@
+using Jellyfin.Data.Enums;
 using Jellyfin.Plugin.ArtworkKeeper.Configuration;
 using Jellyfin.Plugin.ArtworkKeeper.Keeper;
 using Jellyfin.Plugin.ArtworkKeeper.Service;
@@ -190,6 +191,89 @@ public sealed class KeeperServiceTests : IDisposable
 
         Assert.Equal(["/data/Movies/Missing/missing.mkv"], result.NotFound);
         Assert.Empty(_store.Entries());
+    }
+
+    [Fact]
+    public async Task MetadataAndLockedFieldsGoOntoTheNewCopy()
+    {
+        var old = Movie(Mapped(OldFile), "603", ("Primary", "p"));
+        old.Overview = "My own overview";
+        old.Tags = ["favourite"];
+        old.LockedFields = [MetadataField.Overview];
+        var cast = new List<PersonInfo> { new() { Name = "Keanu Reeves", Role = "Neo", Type = PersonKind.Actor, SortOrder = 0 } };
+        _library.Setup(m => m.GetPeople(It.Is<BaseItem>(i => i.Id == old.Id))).Returns(cast);
+        IReadOnlyList<PersonInfo>? savedPeople = null;
+        _library
+            .Setup(m => m.UpdatePeopleAsync(It.IsAny<BaseItem>(), It.IsAny<IReadOnlyList<PersonInfo>>(), It.IsAny<CancellationToken>()))
+            .Callback((BaseItem _, IReadOnlyList<PersonInfo> people, CancellationToken _) => savedPeople = people)
+            .Returns(Task.CompletedTask);
+
+        _service.HandleWebhook(new ArrEvent("Download", "Radarr", [OldFile], [(OldFile, NewFile)]));
+        _items.Remove(old);
+        var upgrade = Movie(Mapped(NewFile), "603");
+        upgrade.Overview = "Fetched overview";
+        var restore = await _service.ProcessAsync(upgrade.Id, CancellationToken.None);
+
+        Assert.True(restore!.Metadata);
+        Assert.Equal("My own overview", upgrade.Overview);
+        Assert.Equal(["favourite"], upgrade.Tags);
+        Assert.Contains(MetadataField.Overview, upgrade.LockedFields);
+        Assert.Equal(("Keanu Reeves", "Neo", PersonKind.Actor), (savedPeople!.Single().Name, savedPeople!.Single().Role, savedPeople!.Single().Type));
+    }
+
+    [Fact]
+    public async Task MetadataCanBeTurnedOff()
+    {
+        _config.KeepMetadata = false;
+        var old = Movie(Mapped(OldFile), "603", ("Primary", "p"));
+        old.Overview = "My own overview";
+        _service.HandleWebhook(new ArrEvent("Download", "Radarr", [OldFile], [(OldFile, NewFile)]));
+        _items.Remove(old);
+        var upgrade = Movie(Mapped(NewFile), "603");
+        upgrade.Overview = "Fetched overview";
+
+        var restore = await _service.ProcessAsync(upgrade.Id, CancellationToken.None);
+
+        Assert.False(restore!.Metadata);
+        Assert.Equal("Fetched overview", upgrade.Overview);
+    }
+
+    [Fact]
+    public void UnknownPathsGetASuggestedMapping()
+    {
+        var media = _dir.Sub("media").Replace('\\', '/');
+        Directory.CreateDirectory(media + "/Movies/The Matrix (1999)");
+        _config.PathMappings = string.Empty;
+        _library.Setup(m => m.GetVirtualFolders()).Returns([new VirtualFolderInfo { Locations = [media + "/Movies"] }]);
+
+        var result = _service.HandleWebhook(new ArrEvent("MovieFileDelete", "Radarr", [OldFile], []));
+
+        Assert.Equal(["/movies => " + media + "/Movies"], result.SuggestedMappings);
+        Assert.Equal("/movies => " + media + "/Movies", _service.Suggestions().Single().Rule);
+        Assert.Equal("/movies => " + media + "/Movies", _service.CheckPath(OldFile).Suggestion);
+
+        // Once the mapping is configured, the suggestion goes and the path check finds the folder.
+        _config.PathMappings = "/movies => " + media + "/Movies";
+        Assert.Empty(_service.Suggestions());
+        Assert.True(_service.CheckPath(OldFile).FolderExists);
+    }
+
+    [Fact]
+    public void ReadOnlyMediaFoldersAreReported()
+    {
+        var media = _dir.Sub("media").Replace('\\', '/');
+        _config.PathMappings = "/movies => " + media;
+        var folder = media + "/The Matrix (1999)";
+        _dir.File("media/The Matrix (1999)/movie.nfo", "nfo");
+        Movie(folder + "/The Matrix (1999) Bluray-1080p.mkv", "603", ("Primary", "p"));
+        _service.HandleWebhook(new ArrEvent("MovieFileDelete", "Radarr", [OldFile], []));
+        File.Delete(folder + "/movie.nfo");
+
+        // Something that can't be replaced sits where the file would go: a folder by that name.
+        Directory.CreateDirectory(folder + "/movie.nfo.artworkkeeper.tmp");
+        var imported = _service.HandleWebhook(new ArrEvent("Download", "Radarr", [OldFile], [(OldFile, NewFile)]));
+
+        Assert.Equal((0, 1), (imported.FilesPlaced, imported.FilesNotWritten));
     }
 
     [Fact]

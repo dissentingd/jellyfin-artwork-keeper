@@ -77,7 +77,7 @@ public sealed class SidecarTests : IDisposable
 
         Assert.NotNull(entry);
         Assert.Equal(3, entry.Sidecars.Count);
-        Assert.Equal(2, store.PlaceSidecars(entry, newMovie));
+        Assert.Equal(new SidecarPlacement(2, 0), store.PlaceSidecars(entry, newMovie));
         Assert.Equal("custom poster", File.ReadAllText(poster));
         Assert.Equal("<movie>radarr</movie>", File.ReadAllText(_dir.Sub(folder + "Film (2025) Bluray-2160p.nfo")));
         Assert.Equal("<movie>new</movie>", File.ReadAllText(nfo));
@@ -85,7 +85,7 @@ public sealed class SidecarTests : IDisposable
         Assert.Empty(Directory.EnumerateFiles(_dir.Sub(folder), "*.tmp"));
 
         // Repeating is harmless.
-        Assert.Equal(0, store.PlaceSidecars(entry, newMovie));
+        Assert.Equal(new SidecarPlacement(0, 0), store.PlaceSidecars(entry, newMovie));
     }
 
     [Fact]

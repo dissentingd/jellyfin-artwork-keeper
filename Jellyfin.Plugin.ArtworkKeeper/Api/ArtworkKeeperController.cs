@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Jellyfin.Plugin.ArtworkKeeper.Keeper;
@@ -50,9 +49,7 @@ public class ArtworkKeeperController(KeeperService service, KeptArtworkStore sto
 
     private async Task<ActionResult<WebhookResult>> Receive(string? key, Func<string, ArrEvent> parse, string badRequest)
     {
-        var expected = context.Configuration.WebhookKey;
-        if (string.IsNullOrEmpty(expected) || key is null
-            || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(key), Encoding.UTF8.GetBytes(expected)))
+        if (!WebhookKey.Matches(context.Configuration.WebhookKey, key, Request.Headers.Authorization.ToString()))
         {
             return Unauthorized();
         }
@@ -85,9 +82,19 @@ public class ArtworkKeeperController(KeeperService service, KeptArtworkStore sto
     {
         var retention = TimeSpan.FromDays(Math.Max(1, context.Configuration.RetentionDays));
         return new KeeperStatus(
-            [.. store.Entries().Select(e => new WaitingArtwork(e.Id, e.Name, e.OldPath, e.NewPath, e.Trigger, e.KeptAt, e.KeptAt + retention, e.Images.Count, e.Sidecars.Count))],
-            store.Restores());
+            [.. store.Entries().Select(e => new WaitingArtwork(e.Id, e.Name, e.OldPath, e.NewPath, e.Trigger, e.KeptAt, e.KeptAt + retention, e.Images.Count, e.Sidecars.Count, e.Metadata is not null))],
+            store.Restores(),
+            service.Suggestions());
     }
+
+    /// <summary>Shows what the plugin makes of a Radarr/Sonarr path: the mapped path, the Jellyfin item there, and a suggested mapping if there's none.</summary>
+    /// <param name="path">A media file path as Radarr/Sonarr sees it.</param>
+    /// <returns>The result.</returns>
+    [HttpGet("CheckPath")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public ActionResult<PathCheck> CheckPath([FromQuery] string? path) =>
+        string.IsNullOrWhiteSpace(path) ? BadRequest("Give a path.") : service.CheckPath(path.Trim());
 
     /// <summary>Discards kept artwork.</summary>
     /// <param name="id">Entry id.</param>
@@ -101,7 +108,8 @@ public class ArtworkKeeperController(KeeperService service, KeptArtworkStore sto
 /// <summary>Kept artwork and restore history.</summary>
 /// <param name="Waiting">Artwork waiting for a new copy.</param>
 /// <param name="Restores">Latest restores.</param>
-public sealed record KeeperStatus(IReadOnlyList<WaitingArtwork> Waiting, IReadOnlyList<RestoreRecord> Restores);
+/// <param name="Suggestions">Path mappings worked out from recent paths Jellyfin didn't know.</param>
+public sealed record KeeperStatus(IReadOnlyList<WaitingArtwork> Waiting, IReadOnlyList<RestoreRecord> Restores, IReadOnlyList<SuggestedMapping> Suggestions);
 
 /// <summary>A replaced item's artwork waiting for its new copy.</summary>
 /// <param name="Id">Entry id.</param>
@@ -113,4 +121,5 @@ public sealed record KeeperStatus(IReadOnlyList<WaitingArtwork> Waiting, IReadOn
 /// <param name="ExpiresAt">When it will be dropped.</param>
 /// <param name="Images">Images kept.</param>
 /// <param name="Files">NFO/artwork files kept.</param>
-public sealed record WaitingArtwork(Guid Id, string Name, string OldPath, string? NewPath, string Trigger, DateTime KeptAt, DateTime ExpiresAt, int Images, int Files);
+/// <param name="Metadata">Whether its metadata was kept.</param>
+public sealed record WaitingArtwork(Guid Id, string Name, string OldPath, string? NewPath, string Trigger, DateTime KeptAt, DateTime ExpiresAt, int Images, int Files, bool Metadata);

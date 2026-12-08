@@ -32,12 +32,20 @@ and binds it to `new`, like a rename; `old` alone keeps it, like a delete for up
 or a top-level array carries several. Same key, path mappings and handling as the webhook.
 
 Paths are mapped from Radarr/Sonarr's view to Jellyfin's with `from => to` prefix rules (longest wins).
+Windows-style prefixes (`D:\…`, `\\server\…`) match case-insensitively, and a Windows target gets
+backslashes. For a path with no item whose mapped folder doesn't exist either, `MappingSuggester` drops
+leading folders until the rest exists under a library folder (`GetVirtualFolders()` locations); the
+result is in the webhook reply, the log and the settings page.
+
+The key is `?key=` or the password of HTTP Basic auth (Radarr/Sonarr's webhook Username/Password),
+compared in constant time (`WebhookKey`).
 
 ## Flow
 
 1. `POST /ArtworkKeeper/Webhook?key=…` (anonymous, key compared in constant time) → parse → for each
    old path: `FindByPath` → copy the item's local image files to `kept/{entryId}/` + `manifest.json`
-   (old path, item id, title keys, images). Done before the response is sent.
+   (old path, item id, title keys, images, and a metadata snapshot: `MetadataCopier.Snapshot`, the
+   item's fields, provider ids, locked fields and `GetPeople`). Done before the response is sent.
 2. Moves bind an entry to its new path. If the new item already exists, it's queued at once.
 3. `ItemAdded` / `ItemUpdated` for a movie or episode whose path is awaited (or, with same-folder
    matching on, whose folder has an unbound entry) → queued; processed 30 s after the last event.
@@ -46,8 +54,12 @@ Paths are mapped from Radarr/Sonarr's view to Jellyfin's with `from => to` prefi
    IMDb, then TVDb decides). Each image is read into memory and saved with
    `IProviderManager.SaveImage(item, stream, …)`, skipping ones identical to what the item already
    has. Extra multi-images (backdrops) beyond the kept count are deleted, but only from Jellyfin's
-   internal folder. Then `ItemUpdateType.ImageUpdate`, and the entry is deleted and logged in
-   `restores.json`.
+   internal folder. Then the metadata snapshot goes on (`MetadataCopier.ApplyAsync`: kept fields
+   replace the new ones, provider ids merge with the old ones winning, locked fields are added, people
+   via `UpdatePeopleAsync`), one `UpdateToRepositoryAsync(ImageUpdate | MetadataEdit)`, and the entry
+   is deleted and logged in `restores.json`. The 30 s debounce restarts on every `ItemUpdated`, so
+   this normally runs after Jellyfin's own first refresh has saved; unlocked fields can still lose a
+   race with a refresh that started earlier.
 5. Housekeeping, 3 min after startup and then hourly: drop entries older than the retention period, and
    re-queue entries whose new file is already in the library (e.g. added while Jellyfin was down).
 
@@ -64,10 +76,10 @@ Kept on the delete/import/rename webhook (`Sidecars.Find`): files with `.nfo .jp
 .gif .tbn` (≤ 50 MB) named `<media file name>.` or `<media file name>-…` (suffix kept), and, for a
 movie not in a mixed folder, every such file in the folder (name kept). Put back (`PlaceSidecars`) as
 soon as a webhook binds the new path, and again before the image restore for anything still missing.
-Never overwrites; writes via a temp file and a no-overwrite move.
+Never overwrites; writes via a temp file and a no-overwrite move. Files that can't be written (read-only
+media) are counted (`FilesNotWritten`) and reported; images and metadata still go on through Jellyfin.
 
 ## Not covered
 
 - File swaps done by hand. Jellyfin's own events come after the artwork is deleted.
-- Metadata not in an NFO.
 - Series, seasons and other item types.

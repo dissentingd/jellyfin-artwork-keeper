@@ -25,4 +25,23 @@ public class PathMapperTests
 
     [Fact]
     public void NoRulesLeavesPathsAlone() => Assert.Equal("/movies/a.mkv", new PathMapper(null).Map("/movies/a.mkv"));
+
+    [Theory]
+    [InlineData(@"C:\Media\Movies\A (1999)\a.mkv", @"D:\Movies\A (1999)\a.mkv")]
+    [InlineData(@"c:\media\movies\A (1999)\a.mkv", @"D:\Movies\A (1999)\a.mkv")]
+    [InlineData(@"\\nas\tv\Show\e.mkv", "/data/TV/Show/e.mkv")]
+    [InlineData("/movies/A (1999)/a.mkv", @"\\server\Movies\A (1999)\a.mkv")]
+    public void WindowsPathsMatchWithoutCaseAndKeepBackslashes(string from, string to)
+    {
+        var mapper = new PathMapper("""
+            C:\Media\Movies => D:\Movies\
+            \\nas\tv => /data/TV
+            /movies => \\server\Movies
+            """);
+
+        Assert.Equal(to, mapper.Map(from));
+    }
+
+    [Fact]
+    public void UnixPrefixesStayCaseSensitive() => Assert.Equal("/Movies/a.mkv", _mapper.Map("/Movies/a.mkv"));
 }
