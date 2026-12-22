@@ -58,7 +58,7 @@
                 </div>
                 <div class="checkboxContainer checkboxContainer-withDescription">
                     <label><input is="emby-checkbox" type="checkbox" id="KeepSidecars" /><span>Keep NFO and artwork files</span></label>
-                    <div class="fieldDescription checkboxFieldDescription">Also keep the files next to the old file (a movie folder's posters and <code>movie.nfo</code>, an episode's <code>-thumb.jpg</code> and <code>.nfo</code>), and put them back next to the new file, renamed to match it. Radarr and Sonarr delete these on an upgrade. Existing files are never overwritten. Needs write access to the media folders; without it, images and metadata still go on through Jellyfin.</div>
+                    <div class="fieldDescription checkboxFieldDescription">Also keep the files next to the old file (a movie folder's posters and <code>movie.nfo</code>, an episode's <code>-thumb.jpg</code> and <code>.nfo</code>), and put them back next to the new file, renamed to match it. Radarr and Sonarr delete these on an upgrade. Existing files are never overwritten. If Jellyfin can't write to the media folders, the images and metadata are put back through Jellyfin instead.</div>
                 </div>
                 <div class="inputContainer">
                     <textarea is="emby-textarea" id="PathMappings" rows="4" label="Path mappings"></textarea>

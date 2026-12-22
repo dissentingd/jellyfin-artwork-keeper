@@ -101,9 +101,9 @@ old media file are renamed to match the new one. Jellyfin then reads them as the
 including any metadata edits in the NFO. Files already there are never overwritten. Subtitles are left
 to Radarr/Sonarr. It can be turned off.
 
-If Jellyfin can't write to the media folders (a read-only mount), the files can't go back, and the
-webhook reply and the settings page say so. The images and metadata still go onto the new item through
-Jellyfin.
+Write access to the media folders isn't required. If Jellyfin can't write there (a read-only mount), the
+item's images and metadata are put back through Jellyfin instead, which stores them in its own metadata
+folder and database. The webhook reply and the settings page say how many files weren't written.
 
 ## Limits
 

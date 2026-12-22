@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - **Works with tools other than Radarr and Sonarr.** `POST /ArtworkKeeper/Replace?key=…` with
   `{"old": "…", "new": "…"}` (or `{"files": […]}`) lets Tdarr, Unmanic, FileBot or a script report a
@@ -16,8 +16,9 @@
   backslashes, and Windows prefixes match regardless of case.
 - **The key can go in the webhook's Password field** (HTTP Basic auth, any username) instead of the
   URL, keeping it out of proxy logs.
-- NFO/artwork files that can't be written next to the new file (read-only media) are counted and shown
-  in the webhook reply and the restores list.
+- **Works with read-only media.** When NFO/artwork files can't be written next to the new file, the item's
+  images and metadata are put back through Jellyfin instead. The webhook reply and the restores list
+  show how many files weren't written.
 
 ## 0.2.0
 
